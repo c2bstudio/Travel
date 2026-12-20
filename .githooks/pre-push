@@ -1,0 +1,5 @@
+#!/bin/sh
+# Same gate as CI. gitleaks also runs in CI.
+npm run check || exit 1
+# Database checks need Docker; CI always runs them.
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then npm run test:db; fi

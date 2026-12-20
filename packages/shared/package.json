@@ -1,0 +1,10 @@
+{
+  "name": "@trailmate/shared",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --coverage"
+  }
+}

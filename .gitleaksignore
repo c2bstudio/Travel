@@ -1,0 +1,2 @@
+# False positive: a TLS key-exchange group name in a doc, not a secret
+bfd3a9fb0465f5730987c83c62d948949c56a78e:docs/06-tier2-checklist.md:generic-api-key:19

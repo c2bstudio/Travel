@@ -152,17 +152,19 @@ CREATE TABLE expense_splits (
 
 -- An expense's splits must add up exactly, and an expense with no splits is invalid.
 -- Deferred, so an expense and all its splits can be inserted in one transaction.
-CREATE FUNCTION check_splits_sum() RETURNS trigger LANGUAGE plpgsql AS $$
+-- SECURITY DEFINER so the integrity check sees every row even if the caller's RLS view is narrower (for example
+-- after the caller removes their own membership in the same transaction).
+CREATE FUNCTION check_splits_sum() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE eid uuid; e record; s_amt bigint; s_base bigint;
 BEGIN
   -- separate statements: plpgsql resolves NEW.<column> when it parses a statement, so a CASE would fail on the other table
   IF TG_TABLE_NAME = 'expenses' THEN eid := NEW.id;
   ELSIF TG_OP = 'DELETE' THEN eid := OLD.expense_id;
   ELSE eid := NEW.expense_id; END IF;
-  SELECT amount_minor, base_amount_minor INTO e FROM expenses WHERE id = eid;
+  SELECT amount_minor, base_amount_minor INTO e FROM public.expenses WHERE id = eid;
   IF NOT FOUND THEN RETURN NULL; END IF;           -- expense deleted by cascade
   SELECT COALESCE(sum(share_minor),0), COALESCE(sum(base_share_minor),0)
-    INTO s_amt, s_base FROM expense_splits WHERE expense_id = eid;
+    INTO s_amt, s_base FROM public.expense_splits WHERE expense_id = eid;
   IF s_amt <> e.amount_minor OR s_base <> e.base_amount_minor THEN
     RAISE EXCEPTION 'splits do not add up for expense %', eid USING ERRCODE = '23514';
   END IF;
@@ -208,7 +210,8 @@ CREATE TABLE settlements (            -- "A paid B back" records; append-only
 );
 
 -- Net balance per member in base currency: positive = is owed money, negative = owes money.
-CREATE VIEW member_balances AS
+-- security_invoker: the view runs with the caller's rights, so row-level security on its source tables applies.
+CREATE VIEW member_balances WITH (security_invoker = true) AS
 SELECT m.trip_id, m.id AS member_id,
        COALESCE(p.paid,0) - COALESCE(o.owed,0) + COALESCE(s_out.amt,0) - COALESCE(s_in.amt,0) AS net_base_minor
 FROM trip_members m

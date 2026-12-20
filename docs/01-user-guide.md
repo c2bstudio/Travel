@@ -88,7 +88,7 @@ Always call your local emergency number first in a real emergency. Map data can 
 
 **Foreign currency:** pick the currency used. Trailmate records the exchange rate at that moment and converts to the trip's main currency. You can change the rate before saving.
 
-**See who owes what:** the **Balances** tab shows each person's net position: positive means they are owed money, negative means they owe. **Settle up** shows the smallest list of payments that clears everyone, for example "Asha pays Ravi 1,240".
+**See who owes what:** the **Balances** tab shows each person's net position: positive means they are owed money, negative means they owe. **Settle up** shows a short list of payments that clears everyone, for example "Asha pays Ravi 1,240".
 
 **Pay back:** tap a payment, then **Pay with UPI**. Your UPI app opens with the amount filled in. You confirm the payment in that app; Trailmate never touches your money. Afterwards tap **Mark as paid** so the balance updates.
 

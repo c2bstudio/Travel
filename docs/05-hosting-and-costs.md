@@ -43,7 +43,7 @@ Everything below is the paid, scaled model.
 
 Environments: `dev` (local Docker Postgres + PostGIS), `staging` (separate Supabase project, Vercel preview), `prod`. Secrets live in Vercel and Supabase env stores, never in the repo. Backups: daily automatic, plus point-in-time recovery once real users exist; restore drill before launch.
 
-**Cheaper alternative at scale:** one Hetzner or similar VM running Postgres, Redis, and the workers (about $40 to $120 a month at growth scale). It cuts the infra line by half or more but you own patching, backups and failover. Not worth it before roughly 10k MAU.
+**Cheaper alternative at scale:** one Hetzner or similar VM running Postgres, Redis, and the workers (about $40 to $120 a month at growth scale). It can cut the database, cache and worker lines by half or more (not the whole infra total) but you own patching, backups and failover. Not worth it before roughly 10k MAU.
 
 ## 2. Usage assumptions (per monthly active user)
 

@@ -10,6 +10,7 @@ CREATE ROLE app NOLOGIN; GRANT USAGE ON SCHEMA public, auth TO app; GRANT SELECT
 SET ROLE app;
 SELECT set_config('app.user_id','22222222-2222-2222-2222-222222222222',false);
 SELECT CASE WHEN count(*)=0 THEN 'PASS outsider sees no expenses' ELSE 'FAIL outsider sees expenses' END FROM expenses;
+SELECT CASE WHEN count(*)=0 THEN 'PASS outsider sees no balances' ELSE 'FAIL outsider sees balances' END FROM member_balances;
 SELECT CASE WHEN count(*)=0 THEN 'PASS outsider sees no trips' ELSE 'FAIL outsider sees trips' END FROM trips;
 SELECT CASE WHEN count(*)=0 THEN 'PASS outsider sees no other users' ELSE 'FAIL outsider sees other users' END FROM users WHERE id <> '22222222-2222-2222-2222-222222222222';
 DO $$ BEGIN

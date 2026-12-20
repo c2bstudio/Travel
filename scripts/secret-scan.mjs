@@ -13,20 +13,29 @@ const PATTERNS = [
   ["URL with password", /\b(?:postgres(?:ql)?|mysql|redis|mongodb(?:\+srv)?):\/\/[^:\s/@]+:[^@\s]{3,}@/],
   ["Hard-coded secret", /\b(?:api[_-]?key|secret|token|password)\b\s*[:=]\s*["'][^"'\s]{12,}["']/i],
 ];
-const SKIP = /(^|\/)(package-lock\.json|\.env\.example|scripts\/secret-scan\.mjs)$/;
+const SKIP = /(^|\/)(package-lock\.json|scripts\/secret-scan\.mjs)$/;
 
 const git = (...a) => execFileSync("git", a, { encoding: "utf8", maxBuffer: 512 * 1024 * 1024 });
 const hits = [];
-const scan = (label, text) =>
-  text.split("\n").forEach((line, i) => {
-    for (const [name, re] of PATTERNS) if (re.test(line)) hits.push(`${label}:${i + 1} ${name}`);
-  });
+// Whole-text scan (not per line) so an assignment split across lines is still caught.
+const scan = (label, text) => {
+  for (const [name, re] of PATTERNS) {
+    const g = new RegExp(re.source, `${re.flags.replace("g", "")}g`);
+    for (const m of text.matchAll(g)) hits.push(`${label}:${text.slice(0, m.index).split("\n").length} ${name}`);
+  }
+};
 
 for (const f of git("ls-files", "-z").split("\0").filter((f) => f && !SKIP.test(f))) {
-  try { scan(f, readFileSync(f, "utf8")); } catch { /* deleted or binary */ }
+  let text;
+  try { text = readFileSync(f, "utf8"); } catch (e) {
+    if (e.code === "ENOENT") continue; // deleted in the working tree
+    console.error(`cannot read ${f}: ${e.code}`);
+    process.exit(1);
+  }
+  scan(f, text);
 }
 try {
-  const history = git("log", "--all", "-p", "-m", "--no-color", "--", ".", ":!package-lock.json", ":!.env.example", ":!scripts/secret-scan.mjs");
+  const history = git("log", "--all", "-p", "-m", "--no-color", "--", ".", ":!package-lock.json", ":!scripts/secret-scan.mjs");
   scan("history", history);
 } catch (e) {
   // a repo with no commits has nothing to scan; any other failure must not pass as clean

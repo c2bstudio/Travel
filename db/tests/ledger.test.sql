@@ -59,4 +59,5 @@ SELECT 'PASS 10 trip delete cascades' WHERE (SELECT count(*) FROM expense_splits
 -- user erasure: member row survives with user_id NULL
 UPDATE trips SET owner_id=NULL WHERE id='b2222222-0000-0000-0000-000000000002';
 DELETE FROM users WHERE id='22222222-2222-2222-2222-222222222222';
-SELECT 'PASS 11 user erased, member kept', display_name FROM trip_members WHERE id='c2000000-0000-0000-0000-000000000003' AND user_id IS NULL;
+SELECT 'PASS 11 user erased, member kept' WHERE EXISTS (SELECT 1 FROM trip_members WHERE id='c2000000-0000-0000-0000-000000000003' AND user_id IS NULL);
+SELECT 'FAIL 11 member row lost on user erasure' WHERE NOT EXISTS (SELECT 1 FROM trip_members WHERE id='c2000000-0000-0000-0000-000000000003' AND user_id IS NULL);

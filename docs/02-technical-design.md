@@ -83,8 +83,8 @@ See `02-discover-flow.html`.
 
 1. Client sends `GET /v1/discover` with lat, lng, radius, category, filters.
 2. Offline: the app ranks the downloaded POI pack locally, OSM signals only.
-3. Online: look up Redis by geo cell (about 5 km) and category. The cached value is the candidate list (`place_id` plus our own score, no Google content). Distance is not cached: it is recomputed from the caller's position on every request, so two users in the same cell get different orderings.
-4. Miss: PostGIS radius query for OSM candidates, plus one Google Nearby/Text Search call for ratings, merge by `google_place_id` or name+distance match.
+3. Online: look up Redis by geo cell (about 5 km) and category. The cached value is the candidate list for the whole cell (`place_id` plus our own score, no Google content), so it is filled by a query that covers the entire cell, not the first caller's radius. The request then filters to the caller's radius and re-ranks by distance from the caller's position, so two users in the same cell can get different results.
+4. Miss: PostGIS query over the whole cell for OSM candidates, plus one Google Nearby/Text Search call for ratings, merge by `google_place_id` or name+distance match.
 5. Score, rank, cache ids and scores for 6 hours, return the list.
 
 Quota control: per-user monthly cap on live Google searches (free plan), then OSM-only results with first-party reviews.
@@ -150,7 +150,7 @@ This produces at most n−1 transfers. It is not always the true minimum, which 
 
 ## 9. API surface (v1)
 
-All routes are under `/v1`, JSON, authenticated unless stated.
+All routes are under `/v1`, JSON, authenticated unless stated. Public exception: `GET /v1/discover` works without an account (the guide's browsing promise), with a stricter per-IP rate limit, bot protection and no live Google calls; every other route requires a session.
 
 | Method and path | Purpose |
 |---|---|

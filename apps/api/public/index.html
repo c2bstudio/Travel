@@ -141,6 +141,8 @@
         <form id="expense">
           <label>For <input name="title" maxlength="120" required></label>
           <label>Amount <input name="amount" inputmode="decimal" required></label>
+          <label>Currency <select name="currency"></select></label>
+          <label id="rate-field" hidden>1 <span id="rate-of"></span> in rupees <input name="rate" inputmode="decimal" maxlength="15"></label>
           <label>Paid by <select name="paidBy"></select></label>
           <label>Split
             <select name="mode">
@@ -156,9 +158,12 @@
         <h3>Expenses</h3>
         <ul id="expenses"></ul>
         <h3>Balances</h3>
+        <p><small>All balances are in rupees.</small></p>
         <ul id="balances"></ul>
         <h3>Settle up</h3>
         <ul id="transfers"></ul>
+        <h3>Payments made</h3>
+        <ul id="payments"></ul>
         <form id="upi">
           <label>Your UPI id (to be paid) <input name="upi" maxlength="100" placeholder="name@bank" required></label>
           <button type="submit">Save</button>

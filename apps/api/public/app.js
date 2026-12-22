@@ -3,6 +3,7 @@ import { passwordProblem, passwordStrength } from "/password.js";
 
 maplibregl.setWorkerUrl("/vendor/maplibre-gl-worker.mjs");
 
+const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "SGD", "THB", "LKR"]; // same list as packages/shared/src/fx.ts
 const $ = (s) => document.querySelector(s);
 const say = (text) => { $("#message").textContent = text; };
 // textContent only: place and member names come from other people.
@@ -259,8 +260,10 @@ async function openTrip(id) {
   }), "Add places from Discover");
   $("#expense select[name=paidBy]").replaceChildren(...t.members.map((m) => el("option", m.name, { value: m.id, selected: m.id === paidBy })));
   drawSplit();
+  const who = (m) => nameOf[m] ?? "Someone";
   fill("#expenses", t.expenses.map((x) => {
-    const li = el("li", `${x.title}: ${money(x.amount)}, paid by ${nameOf[x.paidBy]} `, { className: x.voided ? "voided" : "" });
+    const paid = x.currency === "INR" ? money(x.amount) : `${x.currency} ${(x.originalAmount / 100).toFixed(2)} at ${x.rate} (${money(x.amount)})`;
+    const li = el("li", `${x.title}: ${paid}, paid by ${who(x.paidBy)} `, { className: x.voided ? "voided" : "" });
     if (!x.voided) {
       const cancel = el("button", "Void", { type: "button", ariaLabel: `Void ${x.title}` });
       cancel.addEventListener("click", async () => {
@@ -269,8 +272,10 @@ async function openTrip(id) {
       });
       li.append(cancel);
     }
+    li.append(el("small", `Shares: ${Object.entries(x.shares ?? {}).map(([m, n]) => `${who(m)} ${money(n)}`).join(", ")}`));
     return li;
   }), "No expenses yet");
+  fill("#payments", t.payments.map((p) => el("li", `${who(p.from)} paid ${who(p.to)} ${money(p.amount)} on ${new Date(p.at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}`)), "No payments yet");
   fill("#balances", t.members.map((m) => {
     const n = t.balances[m.id] ?? 0;
     return el("li", `${m.name}: ${n === 0 ? "settled" : n > 0 ? `is owed ${money(n)}` : `owes ${money(-n)}`}`);
@@ -327,13 +332,24 @@ function readSplit(mode) {
   return mode === "shares" ? { mode, weights: map_ } : mode === "percent" ? { mode, basisPoints: map_ } : { mode, amounts: map_ };
 }
 
+const currency = $("#expense select[name=currency]");
+currency.replaceChildren(...CURRENCIES.map((c) => el("option", c, { value: c, defaultSelected: c === "INR" })));
+function drawRate() {
+  $("#rate-field").hidden = currency.value === "INR";
+  $("#rate-of").textContent = currency.value;
+}
+currency.addEventListener("change", () => { $("#expense").elements.rate.value = ""; drawRate(); });
+$("#expense").addEventListener("reset", () => setTimeout(drawRate));
+
 let expenseId = crypto.randomUUID(); // kept until saved, so a retry cannot add the bill twice
 on("#expense", "submit", async (form) => {
   const f = values(form);
   const amount = minor(f.amount);
   if (!amount) throw new Error("Enter an amount like 250 or 250.50");
+  const foreign = f.currency !== "INR";
+  if (foreign && !(Number(f.rate) > 0 && /^\d{1,6}(\.\d{1,8})?$/.test(f.rate.trim()))) throw new Error("Enter the exchange rate, like 83.25");
   try {
-    await api(`/trips/${tripId}/expenses`, "POST", { id: expenseId, title: f.title, amount, paidBy: f.paidBy, split: readSplit(f.mode) });
+    await api(`/trips/${tripId}/expenses`, "POST", { id: expenseId, title: f.title, amount, paidBy: f.paidBy, split: readSplit(f.mode), currency: f.currency, ...(foreign ? { rate: f.rate.trim() } : {}) });
   } catch (e) {
     if (e.status !== 409) throw e;
     expenseId = crypto.randomUUID();

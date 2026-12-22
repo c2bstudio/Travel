@@ -300,6 +300,47 @@ describe("api", () => {
     expect((await send(friend.cookie, "GET", `/trips/${tripId}`)).status).toBe(404);
   });
 
+  it("keeps a five-person ledger of 30 mixed bills exact, then settles to zero", async () => {
+    const own = await user("L");
+    const tripId = (await call("/trips", own.cookie, "POST", { name: "Ledger", displayName: "A" })).json.id;
+    for (const displayName of ["B", "C", "D", "E"]) await call(`/trips/${tripId}/guests`, own.cookie, "POST", { displayName });
+    const view = async () => (await call(`/trips/${tripId}`, own.cookie)).json;
+    const ids = ((await view()).members as { id: string }[]).map((m) => m.id);
+    const add = (extra: object) => call(`/trips/${tripId}/expenses`, own.cookie, "POST", { id: randomUUID(), title: "Bill", paidBy: ids[0], split: { mode: "equal", members: ids }, ...extra });
+
+    for (let i = 0; i < 30; i++) {
+      const amount = 1001 + i * 137;
+      const split = [
+        { mode: "equal", members: ids.slice(0, 2 + (i % 4)) },
+        { mode: "shares", weights: { [ids[0]!]: 1, [ids[1]!]: 2, [ids[2]!]: 3 } },
+        { mode: "percent", basisPoints: { [ids[1]!]: 3333, [ids[3]!]: 6667 } },
+      ][i % 3]!;
+      const foreign = i % 5 === 0 ? { currency: "USD", rate: "83.1275" } : {};
+      expect((await add({ amount, split, paidBy: ids[i % 5], ...foreign })).status, `bill ${i}`).toBe(201);
+    }
+    expect((await add({ amount: 100, currency: "USD" })).status).toBe(400); // rate missing
+    expect((await add({ amount: 100, rate: "2" })).status).toBe(400); // rupees take no rate
+    expect((await add({ amount: 100, currency: "JPY", rate: "0.55" })).status).toBe(400); // not offered
+
+    let now = await view();
+    await call(`/trips/${tripId}/expenses/${now.expenses[0].id}/void`, own.cookie, "POST", {});
+    now = await view();
+    for (const e of now.expenses as { amount: number; shares: Record<string, number> }[]) {
+      expect(Object.values(e.shares).reduce((a, b) => a + b, 0)).toBe(e.amount);
+    }
+    const usd = (now.expenses as { currency: string; rate: string; originalAmount: number; amount: number }[]).find((e) => e.currency === "USD")!;
+    expect([usd.rate, usd.amount]).toEqual(["83.1275", Math.round((usd.originalAmount * 831275) / 10000)]);
+    expect(Object.values(now.balances as Record<string, number>).reduce((a, b) => a + b, 0)).toBe(0);
+
+    for (const t of now.transfers) {
+      expect((await call(`/trips/${tripId}/settlements`, own.cookie, "POST", { id: randomUUID(), ...t })).status).toBe(201);
+    }
+    const end = await view();
+    expect(end.transfers).toEqual([]);
+    expect(Object.values(end.balances as Record<string, number>).every((n) => n === 0)).toBe(true);
+    expect(end.payments).toHaveLength(now.transfers.length);
+  });
+
   it("returns 404 to outsiders on every trip route", async () => {
     const m = members[0]!.id;
     const routes: [string, string, unknown?][] = [

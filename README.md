@@ -52,7 +52,7 @@ npm run import:osm
 npm run dev
 ```
 
-Then open http://localhost:8787. New accounts are confirmed, and passwords reset, with links that `npm run dev` prints in its console. The demo covers Discover (OpenStreetMap places for Goa), sign-in, trips with invite codes, and expense splitting. Sign-in scenarios and security levels are in [docs/08-sign-in-scenarios.md](docs/08-sign-in-scenarios.md), and Discover scenarios in [docs/09-discover-scenarios.md](docs/09-discover-scenarios.md). Account and trip scenarios are in [docs/10-accounts-and-trips-scenarios.md](docs/10-accounts-and-trips-scenarios.md).
+Then open http://localhost:8787. New accounts are confirmed, and passwords reset, with links that `npm run dev` prints in its console. The demo covers Discover (OpenStreetMap places for Goa), sign-in, trips with invite codes, and expense splitting. Sign-in scenarios and security levels are in [docs/08-sign-in-scenarios.md](docs/08-sign-in-scenarios.md), and Discover scenarios in [docs/09-discover-scenarios.md](docs/09-discover-scenarios.md). Account and trip scenarios are in [docs/10-accounts-and-trips-scenarios.md](docs/10-accounts-and-trips-scenarios.md). Expense scenarios are in [docs/11-expenses-scenarios.md](docs/11-expenses-scenarios.md).
 
 ## Run the Android app on a phone
 
@@ -70,6 +70,6 @@ npm run android -w @trailmate/mobile
 
 The command installs Expo Go (Expo's test app) if the phone does not have it.
 
-Not built yet: offline maps, Google ratings, passkeys or Google sign-in, other currencies, email delivery and hosting.
+Not built yet: offline maps, Google ratings, passkeys or Google sign-in, email delivery and hosting.
 
 Tests that need Docker: `npm run test:api` and `npm run test:db`.

@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { z } from "zod";
-import { simplifyDebts, splitExpense, SplitError, type SplitInput } from "@trailmate/shared";
+import { CURRENCIES, proportion, simplifyDebts, splitExpense, SplitError, toBase, type SplitInput } from "@trailmate/shared";
 import { requireUser, sha256 } from "./auth";
 import { asUser, pool, type Db } from "./db";
 import { body, limit, notFound, Problem, type Env } from "./http";
@@ -17,7 +17,11 @@ const Split = z.discriminatedUnion("mode", [
   z.strictObject({ mode: z.literal("percent"), basisPoints: weights }),
   z.strictObject({ mode: z.literal("exact"), amounts: z.record(id, z.number().int().min(0).max(1_000_000_000_00)).refine((r) => Object.keys(r).length <= 50) }),
 ]);
-const Expense = z.strictObject({ id, title: z.string().trim().min(1).max(120), amount, paidBy: id, split: Split });
+const Expense = z.strictObject({
+  id, title: z.string().trim().min(1).max(120), amount, paidBy: id, split: Split,
+  currency: z.enum(CURRENCIES).default("INR"),
+  rate: z.string().regex(/^\d{1,6}(\.\d{1,8})?$/).refine((r) => Number(r) > 0).optional(), // trip currency per 1 unit
+});
 const Settlement = z.strictObject({ id, from: id, to: id, amount });
 
 const param = (value: string) => {
@@ -75,8 +79,13 @@ export const trips = new Hono<Env>()
         `SELECT i.id, i.day_index AS day, p.name, p.category FROM trip_items i JOIN places p ON p.id = i.place_id
           WHERE i.trip_id = $1 ORDER BY i.day_index, i.position, i.created_at LIMIT 200`, [tripId])).rows;
       const expenses = (await db.query(
-        `SELECT id, title, base_amount_minor AS amount, paid_by AS "paidBy", voided_at IS NOT NULL AS voided
-           FROM expenses WHERE trip_id = $1 ORDER BY created_at DESC LIMIT 100`, [tripId])).rows;
+        `SELECT e.id, e.title, e.base_amount_minor AS amount, e.paid_by AS "paidBy", e.voided_at IS NOT NULL AS voided,
+                e.currency, e.amount_minor AS "originalAmount", trim_scale(e.fx_rate_to_base)::text AS rate,
+                (SELECT jsonb_object_agg(s.member_id, s.base_share_minor) FROM expense_splits s WHERE s.expense_id = e.id) AS shares
+           FROM expenses e WHERE e.trip_id = $1 ORDER BY e.created_at DESC LIMIT 100`, [tripId])).rows;
+      const payments = (await db.query(
+        `SELECT id, from_member AS "from", to_member AS "to", base_amount_minor AS amount, created_at AS at
+           FROM settlements WHERE trip_id = $1 ORDER BY created_at DESC LIMIT 100`, [tripId])).rows;
       const balances = (await db.query<{ member_id: string; net: string }>(
         "SELECT member_id, net_base_minor AS net FROM member_balances WHERE trip_id = $1", [tripId])).rows;
       const net: Record<string, number> = Object.fromEntries(balances.map((b) => [b.member_id, Number(b.net)]));
@@ -85,7 +94,8 @@ export const trips = new Hono<Env>()
         me: me.id,
         members,
         items,
-        expenses: expenses.map((e) => ({ ...e, amount: Number(e.amount) })),
+        expenses: expenses.map((e) => ({ ...e, amount: Number(e.amount), originalAmount: Number(e.originalAmount) })),
+        payments: payments.map((p) => ({ ...p, amount: Number(p.amount) })),
         balances: net,
         transfers: simplifyDebts(net),
       };
@@ -243,6 +253,10 @@ export const trips = new Hono<Env>()
     const tripId = param(c.req.param("id"));
     const userId = c.get("userId");
     const input = await body(c, Expense);
+    if ((input.currency === "INR") !== (input.rate === undefined)) {
+      throw new Problem(400, input.rate ? "A rupee bill takes no exchange rate" : "Enter the exchange rate to rupees");
+    }
+    const rate = input.rate ?? "1";
     // Shares are always computed here; the client never sends them for equal, shares or percent.
     let shares: Record<string, number>;
     try {
@@ -251,28 +265,32 @@ export const trips = new Hono<Env>()
       if (e instanceof SplitError) throw new Problem(400, e.message);
       throw e;
     }
+    const base = toBase(input.amount, rate);
+    if (base <= 0 || base > 1_000_000_000_00) throw new Problem(400, "That amount is out of range in rupees");
+    const baseShares = proportion(base, shares);
     const repeated = await asUser(userId, async (db) => {
       const me = await membership(db, tripId, userId);
       const made = await db.query(
-        `INSERT INTO expenses (id, trip_id, paid_by, title, currency, amount_minor, base_amount_minor, mode, created_by)
-         SELECT $1, $2, $3, $4, base_currency, $5, $5, $6, $7 FROM trips WHERE id = $2
+        `INSERT INTO expenses (id, trip_id, paid_by, title, currency, amount_minor, base_amount_minor, mode, created_by, fx_rate_to_base)
+         SELECT $1, $2, $3, $4, $8, $5, $9, $6, $7, $10 FROM trips WHERE id = $2
          ON CONFLICT (id) DO NOTHING`,
-        [input.id, tripId, input.paidBy, input.title, input.amount, input.split.mode, me.id],
+        [input.id, tripId, input.paidBy, input.title, input.amount, input.split.mode, me.id, input.currency, base, rate],
       );
       if (!made.rowCount) {
         // a retry is a success only if it is the very same bill
         const same = await db.query(
           `SELECT 1 FROM expenses e WHERE id = $1 AND trip_id = $2 AND amount_minor = $3 AND paid_by = $4 AND title = $5 AND mode = $6
-             AND (SELECT jsonb_object_agg(member_id, share_minor) FROM expense_splits WHERE expense_id = e.id) = $7::jsonb`,
-          [input.id, tripId, input.amount, input.paidBy, input.title, input.split.mode, JSON.stringify(shares)],
+             AND (SELECT jsonb_object_agg(member_id, share_minor) FROM expense_splits WHERE expense_id = e.id) = $7::jsonb
+             AND currency = $8 AND fx_rate_to_base = $9::numeric`,
+          [input.id, tripId, input.amount, input.paidBy, input.title, input.split.mode, JSON.stringify(shares), input.currency, rate],
         );
         if (!same.rowCount) throw new Problem(409, "A different bill was already saved with this id");
         return true;
       }
       await db.query(
         `INSERT INTO expense_splits (trip_id, expense_id, member_id, share_minor, base_share_minor)
-         SELECT $1, $2, key::uuid, value::bigint, value::bigint FROM jsonb_each_text($3::jsonb)`,
-        [tripId, input.id, JSON.stringify(shares)],
+         SELECT $1, $2, s.key::uuid, s.value::bigint, b.value::bigint FROM jsonb_each_text($3::jsonb) s JOIN jsonb_each_text($4::jsonb) b USING (key)`,
+        [tripId, input.id, JSON.stringify(shares), JSON.stringify(baseShares)],
       );
       return false;
     });

@@ -67,26 +67,101 @@ map.addControl(new maplibregl.NavigationControl());
 let markers = [];
 let tripId = null;
 
-on("#search", "submit", async (form) => {
-  const f = values(form);
+const search = $("#search");
+let category = "attraction";
+let latest = 0; // a slow old answer must never replace a newer one
+let asked = null; // the query on screen, so "Show more" and "Try again" repeat it exactly
+
+function placeItem(p, number) {
+  const marker = new maplibregl.Marker().setLngLat([p.lng, p.lat]).setPopup(new maplibregl.Popup().setText(`${number}. ${p.name}`)).addTo(map);
+  markers.push(marker);
+  const show = el("button", p.name, { type: "button" });
+  show.addEventListener("click", () => {
+    map.flyTo({ center: [p.lng, p.lat], zoom: 15 });
+    if (!marker.getPopup().isOpen()) marker.togglePopup();
+  });
+  const add = el("button", "Add to trip", { type: "button", ariaLabel: `Add ${p.name} to trip` });
+  add.addEventListener("click", async () => {
+    if (!tripId) return say("Open a trip under Trips first");
+    add.disabled = true;
+    try { await api(`/trips/${tripId}/items`, "POST", { placeId: p.id, day: 0 }); say(`Added ${p.name}`); } catch (e) { say(e.message); }
+    add.disabled = false;
+  });
+  const li = el("li", "");
+  li.append(show, " ", add, el("small", p.why));
+  if (p.hours) li.append(el("small", `${p.openNow === null ? "Hours" : p.openNow ? "Open now" : "Closed now"}: ${p.hours}`));
+  const links = el("small", "");
+  links.append(el("a", "Directions", { href: `https://www.openstreetmap.org/directions?${new URLSearchParams({ to: `${p.lat},${p.lng}` })}`, target: "_blank", rel: "noopener noreferrer", ariaLabel: `Directions to ${p.name} (opens in a new tab)` }));
+  if (p.phone) links.append(" · ", el("a", p.phone, { href: `tel:${p.phone.replace(/[^+\d]/g, "")}` }));
+  if (p.vegetarian) links.append(" · Vegetarian");
+  li.append(links);
+  return li;
+}
+
+async function load(offset = 0) {
+  const mine = ++latest;
+  const status = $("#result-status");
+  for (const id of ["#more", "#widen", "#retry"]) $(id).hidden = true;
+  $("#results").setAttribute("aria-busy", "true");
+  status.textContent = "Searching…";
+  if (!offset) {
+    markers.forEach((m) => m.remove());
+    markers = [];
+    $("#results").replaceChildren();
+  }
+  try {
+    const { places, total, nextOffset } = await api(`/discover?${new URLSearchParams({ ...asked, offset })}`);
+    if (mine !== latest) return;
+    $("#results").append(...places.map((p, i) => placeItem(p, offset + i + 1)));
+    const shown = offset + places.length;
+    status.textContent = total ? `Showing ${shown} of ${total === 500 ? "500 or more" : total}` : "Nothing found here. Move the map, widen the distance or clear a filter.";
+    $("#more").hidden = nextOffset === null;
+    $("#more").dataset.offset = String(nextOffset);
+    $("#widen").hidden = total > 0 || asked.radius === "30000";
+  } catch (error) {
+    if (mine !== latest) return;
+    status.textContent = error.message;
+    $("#retry").hidden = false;
+    $("#retry").dataset.offset = String(offset);
+  }
+  $("#results").setAttribute("aria-busy", "false");
+}
+
+function runSearch() {
   const { lat, lng } = map.getCenter().wrap();
-  say("Searching…");
-  const { places } = await api(`/discover?${new URLSearchParams({ ...f, lat, lng })}`);
-  markers.forEach((m) => m.remove());
-  markers = places.map((p, i) => new maplibregl.Marker().setLngLat([p.lng, p.lat]).setPopup(new maplibregl.Popup().setText(`${i + 1}. ${p.name}`)).addTo(map));
-  fill("#results", places.map((p) => {
-    const li = el("li", "");
-    const show = el("button", p.name, { type: "button" });
-    show.addEventListener("click", () => map.flyTo({ center: [p.lng, p.lat], zoom: 15 }));
-    const add = el("button", "Add to trip", { type: "button" });
-    add.addEventListener("click", async () => {
-      if (!tripId) return say("Open a trip under Trips first");
-      try { await api(`/trips/${tripId}/items`, "POST", { placeId: p.id, day: 0 }); say(`Added ${p.name}`); } catch (e) { say(e.message); }
-    });
-    li.append(show, " ", add, el("small", p.why));
-    return li;
-  }), "Nothing found here. Widen the distance or move the map.");
+  asked = { ...values(search), category, lat, lng };
   say("");
+  return load();
+}
+
+search.addEventListener("submit", (e) => { e.preventDefault(); runSearch(); });
+search.querySelectorAll("[data-category]").forEach((chip) => chip.addEventListener("click", () => {
+  category = chip.dataset.category;
+  for (const c of search.querySelectorAll("[data-category]")) c.setAttribute("aria-pressed", String(c === chip));
+  $("#veg-filter").hidden = category !== "restaurant";
+  if (category !== "restaurant") search.elements.veg.checked = false;
+  runSearch();
+}));
+search.querySelectorAll("select, input[type=checkbox]").forEach((f) => f.addEventListener("change", runSearch));
+$("#more").addEventListener("click", () => load(Number($("#more").dataset.offset)));
+$("#retry").addEventListener("click", () => load(Number($("#retry").dataset.offset)));
+$("#widen").addEventListener("click", () => { search.elements.radius.value = "30000"; runSearch(); });
+$("#near-me").addEventListener("click", () => {
+  if (!navigator.geolocation) return say("This browser cannot share your location. Move the map instead.");
+  $("#near-me").disabled = true;
+  say("Finding you…");
+  navigator.geolocation.getCurrentPosition(
+    ({ coords }) => {
+      $("#near-me").disabled = false;
+      map.jumpTo({ center: [coords.longitude, coords.latitude], zoom: 13 });
+      runSearch();
+    },
+    () => {
+      $("#near-me").disabled = false;
+      say("Location is off or blocked. Move the map to where you are and search.");
+    },
+    { timeout: 10000, maximumAge: 60000 },
+  );
 });
 
 // ---------- trips ----------

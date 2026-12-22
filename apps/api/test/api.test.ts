@@ -172,6 +172,48 @@ describe("api", () => {
     expect((await pool.query("SELECT 1 FROM sessions WHERE user_id = $1", [id])).rowCount).toBe(0);
   });
 
+  it("filters and pages places", async () => {
+    const add = (osm: number, name: string, tags: object) =>
+      pool.query(
+        `INSERT INTO places (osm_id, osm_type, category, name, geom, tags)
+         VALUES ($1, 'n', 'restaurant', $2, ST_SetSRID(ST_MakePoint(80.0, 13.0), 4326)::geography, $3) ON CONFLICT DO NOTHING`,
+        [osm, name, JSON.stringify(tags)],
+      );
+    await add(901, "Always Veg", { opening_hours: "24/7", "diet:vegetarian": "only", phone: "+91 832 222 1111" });
+    await add(902, "Never Open", { opening_hours: "off", phone: "<script>alert(1)</script>" });
+    await add(903, "No Details", { cuisine: "non-vegetarian", phone: "------" });
+    const get = async (extra: string) => (await call(`/discover?lat=13&lng=80&radius=1000&category=restaurant${extra}`)).json;
+    const names = (r: Awaited<ReturnType<typeof get>>) => (r.places as { name: string }[]).map((p) => p.name).sort();
+
+    expect(names(await get(""))).toEqual(["Always Veg", "Never Open", "No Details"]);
+    expect(names(await get("&open_now=1"))).toEqual(["Always Veg"]);
+    expect(names(await get("&open_24h=1"))).toEqual(["Always Veg"]);
+    expect(names(await get("&veg=1"))).toEqual(["Always Veg"]);
+    const all = await get("");
+    expect(all.places.find((p: { name: string }) => p.name === "Never Open").phone).toBeNull();
+
+    expect(all.places.find((p: { name: string }) => p.name === "No Details")).toMatchObject({ vegetarian: false, phone: null });
+
+    // an open place farther away than 500 closed ones must still be found
+    await pool.query(
+      `INSERT INTO places (osm_id, osm_type, category, name, geom, tags)
+       SELECT 10000 + g, 'n', 'atm', 'Shut ' || g, ST_SetSRID(ST_MakePoint(81.0, 13.0), 4326)::geography, '{"opening_hours":"off"}' FROM generate_series(1, 501) g
+       ON CONFLICT DO NOTHING`,
+    );
+    await pool.query(
+      `INSERT INTO places (osm_id, osm_type, category, name, geom, tags)
+       VALUES (20000, 'n', 'atm', 'Far But Open', ST_SetSRID(ST_MakePoint(81.01, 13.0), 4326)::geography, '{"opening_hours":"24/7"}') ON CONFLICT DO NOTHING`,
+    );
+    const open = (await call("/discover?lat=13&lng=81&radius=5000&category=atm&open_now=1")).json;
+    expect([open.total, open.places[0]?.name]).toEqual([1, "Far But Open"]);
+
+    const first = await get("&limit=2");
+    const rest = await get(`&limit=2&offset=${first.nextOffset}`);
+    expect([first.total, first.nextOffset, rest.nextOffset]).toEqual([3, 2, null]);
+    expect([...names(first), ...names(rest)].sort()).toEqual(names(all));
+    expect((await call("/discover?lat=13&lng=80&category=restaurant&veg=yes")).status).toBe(400);
+  });
+
   it("returns 404 to outsiders on every trip route", async () => {
     const m = members[0]!.id;
     const routes: [string, string, unknown?][] = [

@@ -49,6 +49,9 @@ Never pipe a gate into `tail` before `&&`: the pipe hides the failure.
 
 | Create a session only if the checked password is still current (lock the credential row), so a reset cannot be overtaken | API test |
 
+| A rule that overrides a map library class keeps `position: relative` on its container; check a phone-sized screen | browser check |
+| Never mark a place open or closed from text the parser does not fully understand | `hours.test.ts` |
+
 ## Design and docs
 
 - Specs are deterministic: say what happens when an input is missing (payer not in the split), when it is large, and in what order. Test with a property test.

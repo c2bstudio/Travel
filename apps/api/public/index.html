@@ -20,20 +20,18 @@
   <main id="discover">
     <section class="panel">
       <form id="search">
-        <label>Looking for
-          <select name="category">
-            <option value="attraction">Attractions</option>
-            <option value="restaurant">Restaurants</option>
-            <option value="stay">Stays</option>
-            <option value="cottage">Cottages</option>
-            <option value="viewpoint">Viewpoints</option>
-            <option value="petrol">Petrol</option>
-            <option value="ev_charging">EV charging</option>
-            <option value="hospital">Hospitals</option>
-            <option value="pharmacy">Pharmacies</option>
-            <option value="atm">ATMs</option>
-          </select>
-        </label>
+        <div class="chips" role="group" aria-label="Looking for">
+          <button type="button" data-category="attraction" aria-pressed="true">Attractions</button>
+          <button type="button" data-category="restaurant" aria-pressed="false">Restaurants</button>
+          <button type="button" data-category="stay" aria-pressed="false">Stays</button>
+          <button type="button" data-category="cottage" aria-pressed="false">Cottages</button>
+          <button type="button" data-category="viewpoint" aria-pressed="false">Viewpoints</button>
+          <button type="button" data-category="petrol" aria-pressed="false">Petrol</button>
+          <button type="button" data-category="ev_charging" aria-pressed="false">EV charging</button>
+          <button type="button" data-category="hospital" aria-pressed="false">Hospitals</button>
+          <button type="button" data-category="pharmacy" aria-pressed="false">Pharmacies</button>
+          <button type="button" data-category="atm" aria-pressed="false">ATMs</button>
+        </div>
         <label>Within
           <select name="radius">
             <option value="2000">2 km</option>
@@ -41,10 +39,21 @@
             <option value="30000">30 km</option>
           </select>
         </label>
-        <label>Name contains <input name="q" maxlength="60"></label>
+        <label>Name contains <input name="q" maxlength="60" type="search"></label>
+        <fieldset class="filters"><legend>Only show</legend>
+          <label><input type="checkbox" name="open_now" value="1"> Open now</label>
+          <label><input type="checkbox" name="open_24h" value="1"> Open 24 hours</label>
+          <label id="veg-filter" hidden><input type="checkbox" name="veg" value="1"> Vegetarian</label>
+          <small>These use details that few places list, so results are fewer.</small>
+        </fieldset>
         <button type="submit">Search around map centre</button>
+        <button type="button" id="near-me">Use my location</button>
       </form>
+      <p id="result-status" role="status"></p>
       <ol id="results"></ol>
+      <button type="button" id="more" hidden>Show more</button>
+      <button type="button" id="widen" hidden>Search within 30 km</button>
+      <button type="button" id="retry" hidden>Try again</button>
     </section>
     <div id="map" role="region" aria-label="Map of results"></div>
   </main>

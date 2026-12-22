@@ -214,6 +214,92 @@ describe("api", () => {
     expect((await call("/discover?lat=13&lng=80&category=restaurant&veg=yes")).status).toBe(400);
   });
 
+  /** A signed-in request with any method, for the routes `call` cannot express. */
+  const send = (cookie: string, method: string, path: string, data?: unknown) =>
+    app.request(`/v1${path}`, { method, headers: { cookie, origin: ORIGIN, ...(data ? { "content-type": "application/json" } : {}) }, body: data ? JSON.stringify(data) : undefined });
+
+  it("changes a password, signs out other devices and signs out everywhere", async () => {
+    const me = await user("P");
+    const login = async (password: string) => call("/auth/login", "", "POST", { email: me.email, password });
+    const other = (await login(PASSWORD)).cookie;
+    const next = "another long passphrase";
+
+    expect((await send(me.cookie, "POST", "/account/password", { current: "not it at all", password: next })).status).toBe(403);
+    const weak = await send(me.cookie, "POST", "/account/password", { current: PASSWORD, password: "password123" });
+    expect([weak.status, ((await weak.json()) as { title: string }).title]).toEqual([400, "That password is too easy to guess"]);
+    const sent = vi.spyOn(mail, "sendReset").mockResolvedValue();
+    await call("/auth/forgot", "", "POST", { email: me.email });
+    const resetLink = new URL(sent.mock.calls[0]![1]).searchParams.get("reset")!;
+    sent.mockRestore();
+    expect((await send(me.cookie, "POST", "/account/password", { current: PASSWORD, password: next })).status).toBe(204);
+    expect([(await send(me.cookie, "GET", "/trips")).status, (await send(other, "GET", "/trips")).status]).toEqual([200, 401]);
+    expect((await login(PASSWORD)).status).toBe(401);
+    expect((await call("/auth/reset", "", "POST", { token: resetLink, password: "yet another long phrase" })).status).toBe(401);
+
+    const second = (await login(next)).cookie;
+    expect((await send(me.cookie, "POST", "/account/sign-out-everywhere", {})).status).toBe(204);
+    expect([(await send(me.cookie, "GET", "/trips")).status, (await send(second, "GET", "/trips")).status]).toEqual([401, 401]);
+  });
+
+  it("lets owners edit trips and members leave, but never drops someone who is in a bill", async () => {
+    const own = await user("O"), friend = await user("F"), outsider = await user("X");
+    const tripId = (await call("/trips", own.cookie, "POST", { name: "Old name", displayName: "Own" })).json.id;
+    const invite = (await (await send(own.cookie, "POST", `/trips/${tripId}/invite`, { minutes: 30 })).json()) as { token: string };
+    expect((await send(own.cookie, "POST", `/trips/${tripId}/invite`, { minutes: 999999 })).status).toBe(400);
+    await call("/join", friend.cookie, "POST", { token: invite.token, displayName: "Fr" });
+    const view = async () => (await call(`/trips/${tripId}`, own.cookie)).json;
+    const members = (await view()).members as { id: string; role: string }[];
+    const ownerId = members.find((m) => m.role === "owner")!.id, friendId = members.find((m) => m.role === "member")!.id;
+
+    await pool.query("INSERT INTO places (osm_id, osm_type, category, name, geom) VALUES (30001, 'n', 'attraction', 'Stop', ST_SetSRID(ST_MakePoint(70, 10), 4326)::geography) ON CONFLICT DO NOTHING");
+    const placeId = (await pool.query<{ id: string }>("SELECT id FROM places WHERE osm_id = 30001")).rows[0]!.id;
+    for (let i = 0; i < 2; i++) expect((await send(friend.cookie, "POST", `/trips/${tripId}/items`, { placeId, day: 0 })).status).toBe(201);
+    const items = async () => (await view()).items as { id: string; day: number }[];
+    const [first, second] = await items();
+    await send(friend.cookie, "PATCH", `/trips/${tripId}/items/${second!.id}`, { move: "up" });
+    expect((await items()).map((i) => i.id)).toEqual([second!.id, first!.id]);
+    await send(friend.cookie, "PATCH", `/trips/${tripId}/items/${second!.id}`, { day: 2 });
+    expect((await items()).map((i) => i.day)).toEqual([0, 2]);
+    expect((await send(friend.cookie, "DELETE", `/trips/${tripId}/items/${first!.id}`)).status).toBe(204);
+
+    const forbidden = [
+      await send(friend.cookie, "PATCH", `/trips/${tripId}`, { name: "Mine" }),
+      await send(friend.cookie, "DELETE", `/trips/${tripId}`),
+      await send(friend.cookie, "DELETE", `/trips/${tripId}/members/${ownerId}`),
+    ];
+    expect(forbidden.map((r) => r.status)).toEqual([403, 403, 403]);
+    expect((await send(own.cookie, "DELETE", `/trips/${tripId}/members/${ownerId}`)).status).toBe(409);
+
+    // every trip route hides the trip from a stranger, and needs a session at all
+    const routes: [string, string, unknown?][] = [
+      ["GET", ""], ["PATCH", "", { name: "x" }], ["DELETE", ""], ["POST", "/invite", {}], ["POST", "/guests", { displayName: "x" }],
+      ["PUT", "/upi", { upi: "ab@cd" }], ["POST", "/items", { placeId, day: 0 }], ["PATCH", `/items/${second!.id}`, { day: 1 }],
+      ["DELETE", `/items/${second!.id}`], ["DELETE", `/members/${friendId}`], ["POST", `/expenses/${randomUUID()}/void`, {}],
+      ["POST", "/settlements", { id: randomUUID(), from: friendId, to: ownerId, amount: 1 }],
+      ["POST", "/expenses", { id: randomUUID(), title: "x", amount: 1, paidBy: ownerId, split: { mode: "equal", members: [ownerId] } }],
+    ];
+    for (const [method, path, data] of routes) {
+      expect((await send(outsider.cookie, method, `/trips/${tripId}${path}`, data)).status, `${method} ${path}`).toBe(404);
+      expect((await send("", method, `/trips/${tripId}${path}`, data)).status, `signed out ${method} ${path}`).toBe(401);
+    }
+
+    expect((await send(own.cookie, "PATCH", `/trips/${tripId}`, { name: "New name" })).status).toBe(204);
+    expect((await view()).trip.name).toBe("New name");
+    await send(own.cookie, "POST", `/trips/${tripId}/expenses`, { id: randomUUID(), title: "Cab", amount: 100, paidBy: ownerId, split: { mode: "equal", members: [ownerId, friendId] } });
+    expect((await send(friend.cookie, "DELETE", `/trips/${tripId}/members/${friendId}`)).status).toBe(409);
+
+    // deleting the owner's account hands the trip to the friend and keeps the bill
+    expect((await send(own.cookie, "POST", "/account/delete", { password: "wrong password here" })).status).toBe(403);
+    expect((await send(own.cookie, "POST", "/account/delete", { password: PASSWORD })).status).toBe(204);
+    expect((await send(own.cookie, "GET", "/trips")).status).toBe(401);
+    const after = (await call(`/trips/${tripId}`, friend.cookie)).json;
+    expect(after.members.map((m: { name: string; role: string }) => [m.name, m.role]).sort()).toEqual([["Former member", "member"], ["Fr", "owner"]]);
+    expect(after.expenses).toHaveLength(1);
+
+    expect((await send(friend.cookie, "DELETE", `/trips/${tripId}`)).status).toBe(204);
+    expect((await send(friend.cookie, "GET", `/trips/${tripId}`)).status).toBe(404);
+  });
+
   it("returns 404 to outsiders on every trip route", async () => {
     const m = members[0]!.id;
     const routes: [string, string, unknown?][] = [

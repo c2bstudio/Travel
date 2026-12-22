@@ -94,12 +94,42 @@
           <label>Invite code <input name="token" maxlength="100" required></label>
           <button type="submit">Join trip</button>
         </form>
+        <details id="account">
+          <summary>Account</summary>
+          <form id="change-password">
+            <label>Current password <input name="current" type="password" maxlength="200" autocomplete="current-password" required></label>
+            <label>New password <input name="password" type="password" maxlength="200" autocomplete="new-password" required></label>
+            <small id="change-strength" aria-live="polite"></small>
+            <button type="submit">Change password</button>
+          </form>
+          <button type="button" id="logout-all">Sign out on every device</button>
+          <form id="delete-account">
+            <p>Deleting your account cannot be undone. Shared bills stay, under "Former member".</p>
+            <label>Current password <input name="password" type="password" maxlength="200" autocomplete="current-password" required></label>
+            <button type="submit">Delete my account</button>
+          </form>
+        </details>
       </section>
       <section class="panel" id="trip" hidden>
         <h2 id="trip-name"></h2>
+        <form id="rename">
+          <label>Rename trip <input name="name" maxlength="120" required></label>
+          <button type="submit">Rename</button>
+        </form>
+        <button type="button" id="delete-trip">Delete trip</button>
+        <button type="button" id="leave-trip">Leave trip</button>
         <h3>People</h3>
         <ul id="members"></ul>
-        <button type="button" id="invite">Make invite code</button>
+        <div id="invite-row">
+          <label>Invite lasts
+            <select id="invite-minutes">
+              <option value="30">30 minutes</option>
+              <option value="2880" selected>2 days</option>
+              <option value="10080">7 days</option>
+            </select>
+          </label>
+          <button type="button" id="invite">Make invite code</button>
+        </div>
         <output id="invite-code"></output>
         <form id="guest">
           <label>Add someone without an account <input name="displayName" maxlength="60" required></label>

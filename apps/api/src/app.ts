@@ -3,6 +3,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { secureHeaders } from "hono/secure-headers";
+import { account } from "./account";
 import { auth } from "./auth";
 import { discover } from "./discover";
 import { problem, Problem, type Env } from "./http";
@@ -50,6 +51,7 @@ app.use("/v1/*", async (c, next) => {
 });
 
 app.route("/v1/auth", auth);
+app.route("/v1/account", account);
 app.route("/v1", discover);
 app.route("/v1", trips);
 

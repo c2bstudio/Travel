@@ -220,8 +220,43 @@ async function openTrip(id) {
   $("#trip").hidden = false;
   $("#trip-name").textContent = t.trip.name;
   $("#invite-code").textContent = "";
-  fill("#members", t.members.map((m) => el("li", `${m.name}${m.role === "member" ? "" : ` (${m.role})`}`)), "No one yet");
-  fill("#items", t.items.map((i) => el("li", `${i.name} (${i.category})`)), "Add places from Discover");
+  const isOwner = t.members.some((m) => m.id === t.me && m.role === "owner");
+  for (const s of ["#rename", "#delete-trip", "#invite-row", "#guest"]) $(s).hidden = !isOwner;
+  $("#leave-trip").hidden = isOwner;
+  if (!sameTrip) $("#rename").elements.name.value = t.trip.name;
+  // redraw only if this trip is still the one on screen when the save comes back
+  const redraw = async () => { if (tripId === id) await openTrip(id); };
+  /** A button that changes the trip, then redraws it. */
+  const change = (text, label, path, method, data, ask) => {
+    const button = el("button", text, { type: "button", ariaLabel: label });
+    button.addEventListener("click", async () => {
+      if (ask && !confirm(ask)) return;
+      button.disabled = true;
+      try { await api(`/trips/${id}${path}`, method, data); await redraw(); }
+      catch (e) { say(e.message); button.disabled = false; }
+    });
+    return button;
+  };
+  fill("#members", t.members.map((m) => {
+    const li = el("li", `${m.name}${m.role === "member" ? "" : ` (${m.role})`} `);
+    if (isOwner && m.id !== t.me) li.append(change("Remove", `Remove ${m.name}`, `/members/${m.id}`, "DELETE", undefined, `Remove ${m.name} from this trip?`));
+    return li;
+  }), "No one yet");
+  fill("#items", t.items.map((i, n) => {
+    const li = el("li", `${i.name} (${i.category}) `);
+    const day = el("select", "", { ariaLabel: `Day for ${i.name}` });
+    day.append(...Array.from({ length: Math.max(14, (i.day ?? 0) + 1) }, (_, d) => el("option", `Day ${d + 1}`, { value: d, selected: d === (i.day ?? 0) })));
+    day.addEventListener("change", async () => {
+      day.disabled = true; // a second choice must not overtake the first
+      try { await api(`/trips/${id}/items/${i.id}`, "PATCH", { day: Number(day.value) }); await redraw(); }
+      catch (e) { say(e.message); day.disabled = false; }
+    });
+    li.append(day);
+    if (t.items[n - 1]?.day === i.day) li.append(change("Up", `Move ${i.name} earlier`, `/items/${i.id}`, "PATCH", { move: "up" }));
+    if (t.items[n + 1]?.day === i.day) li.append(change("Down", `Move ${i.name} later`, `/items/${i.id}`, "PATCH", { move: "down" }));
+    li.append(change("Remove", `Remove ${i.name} from the plan`, `/items/${i.id}`, "DELETE"));
+    return li;
+  }), "Add places from Discover");
   $("#expense select[name=paidBy]").replaceChildren(...t.members.map((m) => el("option", m.name, { value: m.id, selected: m.id === paidBy })));
   drawSplit();
   fill("#expenses", t.expenses.map((x) => {
@@ -448,10 +483,74 @@ on("#upi", "submit", async (form) => {
   await api(`/trips/${tripId}/upi`, "PUT", values(form));
   await openTrip(tripId);
 });
+on("#rename", "submit", async (form) => {
+  const id = tripId;
+  await api(`/trips/${id}`, "PATCH", { name: values(form).name });
+  await loadTrips();
+  if (tripId === id) await openTrip(id);
+});
+
+function closeTrip(message) {
+  wanted++;
+  current = null;
+  tripId = null;
+  $("#trip").hidden = true;
+  say(message);
+}
+
+async function leave(path, ask, done) {
+  if (!confirm(ask)) return;
+  const id = tripId;
+  try {
+    await api(path, "DELETE");
+    if (tripId === id) closeTrip(done);
+    await loadTrips();
+  } catch (e) {
+    say(e.message);
+  }
+}
+$("#delete-trip").addEventListener("click", () => leave(`/trips/${tripId}`, `Delete "${current.trip.name}" for everyone, with all its bills? This cannot be undone.`, "Trip deleted"));
+$("#leave-trip").addEventListener("click", () => leave(`/trips/${tripId}/members/${current.me}`, `Leave "${current.trip.name}"?`, "You left the trip"));
+
+// ---------- account ----------
+$("#change-password").elements.password.addEventListener("input", (e) => {
+  const level = passwordStrength(e.target.value, "", $("#who").textContent);
+  $("#change-strength").textContent = level ? `Strength: ${level}` : "";
+});
+on("#change-password", "submit", async (form) => {
+  const { current: old, password } = values(form);
+  const why = passwordProblem(password, "", $("#who").textContent);
+  if (why) throw new Error(why);
+  await api("/account/password", "POST", { current: old, password });
+  form.reset();
+  $("#change-strength").textContent = "";
+  say("Password changed. Other devices were signed out.");
+});
+function gone(message) {
+  closeTrip("");
+  for (const form of document.querySelectorAll("#account form")) form.reset();
+  $("#account").open = false;
+  signedOut();
+  say(message);
+}
+$("#logout-all").addEventListener("click", async () => {
+  if (!confirm("Sign out on every device, including this one?")) return;
+  try { await api("/account/sign-out-everywhere", "POST", {}); gone("Signed out everywhere"); } catch (e) { say(e.message); }
+});
+on("#delete-account", "submit", async (form) => {
+  if (!confirm("Delete your account for good? Trips only you use are deleted.")) return;
+  await api("/account/delete", "POST", { password: values(form).password });
+  gone("Your account was deleted");
+});
+
 $("#invite").addEventListener("click", async () => {
   try {
-    const { token } = await api(`/trips/${tripId}/invite`, "POST", {});
-    $("#invite-code").textContent = `Send this code to one friend (works once, 2 days): ${token}`;
+    const id = tripId;
+    const choice = $("#invite-minutes").selectedOptions[0];
+    const minutes = Number(choice.value), lasts = choice.textContent; // as sent, even if changed while waiting
+    const { token } = await api(`/trips/${id}/invite`, "POST", { minutes });
+    if (tripId !== id) return;
+    $("#invite-code").textContent = `Send this code to one friend (works once, ${lasts}): ${token}`;
   } catch (e) {
     say(e.message);
   }

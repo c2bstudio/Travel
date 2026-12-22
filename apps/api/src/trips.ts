@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { simplifyDebts, splitExpense, SplitError, type SplitInput } from "@trailmate/shared";
 import { requireUser, sha256 } from "./auth";
-import { asUser, type Db } from "./db";
+import { asUser, pool, type Db } from "./db";
 import { body, limit, notFound, Problem, type Env } from "./http";
 
 const id = z.uuid();
@@ -95,10 +95,11 @@ export const trips = new Hono<Env>()
   .post("/trips/:id/invite", async (c) => {
     const tripId = param(c.req.param("id"));
     const userId = c.get("userId");
+    const { minutes } = await body(c, z.strictObject({ minutes: z.union([z.literal(30), z.literal(2880), z.literal(10080)]).default(2880) }));
     const token = randomBytes(24).toString("base64url");
     await asUser(userId, async (db) => {
       await owner(db, tripId, userId);
-      await db.query("UPDATE trips SET invite_hash = $2, invite_expires = now() + interval '2 days' WHERE id = $1", [tripId, sha256(token)]);
+      await db.query("UPDATE trips SET invite_hash = $2, invite_expires = now() + make_interval(mins => $3) WHERE id = $1", [tripId, sha256(token), minutes]);
     });
     return c.json({ token }, 201);
   })
@@ -144,9 +145,99 @@ export const trips = new Hono<Env>()
       await lockTrip(db, tripId);
       const count = await db.query<{ n: string }>("SELECT count(*) AS n FROM trip_items WHERE trip_id = $1", [tripId]);
       if (Number(count.rows[0]!.n) >= 200) throw new Problem(409, "The itinerary is full");
-      await db.query("INSERT INTO trip_items (trip_id, place_id, day_index, added_by) VALUES ($1, $2, $3, $4)", [tripId, input.placeId, input.day, me.id]);
+      await db.query(`INSERT INTO trip_items (trip_id, place_id, day_index, added_by, position)
+         SELECT $1, $2, $3, $4, COALESCE(max(position) + 1, 0) FROM trip_items WHERE trip_id = $1 AND day_index = $3`, [tripId, input.placeId, input.day, me.id]);
     });
     return c.body(null, 201);
+  })
+  .patch("/trips/:id", async (c) => {
+    const tripId = param(c.req.param("id"));
+    const userId = c.get("userId");
+    const input = await body(c, z.strictObject({ name: z.string().trim().min(1).max(120) }));
+    await asUser(userId, async (db) => {
+      await owner(db, tripId, userId);
+      await db.query("UPDATE trips SET name = $2 WHERE id = $1", [tripId, input.name]);
+    });
+    return c.body(null, 204);
+  })
+  .delete("/trips/:id", async (c) => {
+    const tripId = param(c.req.param("id"));
+    const userId = c.get("userId");
+    await asUser(userId, async (db) => {
+      await owner(db, tripId, userId);
+      await db.query("DELETE FROM trips WHERE id = $1", [tripId]);
+    });
+    return c.body(null, 204);
+  })
+  // The owner removes someone, or a member leaves. Anyone named in a bill stays, or balances would break.
+  .delete("/trips/:id/members/:memberId", async (c) => {
+    const tripId = param(c.req.param("id"));
+    const memberId = param(c.req.param("memberId"));
+    const userId = c.get("userId");
+    const me = await asUser(userId, (db) => membership(db, tripId, userId));
+    if (me.role !== "owner" && me.id !== memberId) throw new Problem(403, "Only the trip owner can remove other people");
+    // service connection: a member may delete only their own row, which row-level security does not allow
+    const db = await pool.connect();
+    try {
+      await db.query("BEGIN");
+      await lockTrip(db, tripId);
+      const target = await db.query<{ role: string }>("SELECT role FROM trip_members WHERE id = $1 AND trip_id = $2 FOR UPDATE", [memberId, tripId]);
+      if (!target.rows[0]) throw notFound();
+      if (target.rows[0].role === "owner") throw new Problem(409, "The owner cannot leave. Delete the trip instead");
+      await db.query("UPDATE trip_items SET added_by = NULL WHERE trip_id = $1 AND added_by = $2", [tripId, memberId]);
+      await db.query("DELETE FROM trip_members WHERE id = $1 AND trip_id = $2", [memberId, tripId]);
+      await db.query("COMMIT"); // the deferred foreign keys from the ledger are checked here
+    } catch (e) {
+      await db.query("ROLLBACK").catch(() => {});
+      if ((e as { code?: string }).code === "23503") throw new Problem(409, "This person is part of a bill or payment, so they stay in the trip");
+      throw e;
+    } finally {
+      db.release();
+    }
+    return c.body(null, 204);
+  })
+  .patch("/trips/:id/items/:itemId", async (c) => {
+    const tripId = param(c.req.param("id"));
+    const itemId = param(c.req.param("itemId"));
+    const userId = c.get("userId");
+    const input = await body(c, z.strictObject({ day: z.number().int().min(0).max(365).optional(), move: z.enum(["up", "down"]).optional() }));
+    await asUser(userId, async (db) => {
+      await membership(db, tripId, userId);
+      await lockTrip(db, tripId);
+      const found = await db.query<{ day: number }>("SELECT day_index AS day FROM trip_items WHERE id = $1 AND trip_id = $2", [itemId, tripId]);
+      if (!found.rows[0]) throw notFound();
+      const day = input.day ?? found.rows[0].day;
+      if (day !== found.rows[0].day) {
+        await db.query(
+          `UPDATE trip_items SET day_index = $3, position = (SELECT COALESCE(max(position) + 1, 0) FROM trip_items WHERE trip_id = $2 AND day_index = $3)
+            WHERE id = $1 AND trip_id = $2`,
+          [itemId, tripId, day],
+        );
+      }
+      if (input.move) {
+        const order = (await db.query<{ id: string }>(
+          "SELECT id FROM trip_items WHERE trip_id = $1 AND day_index = $2 ORDER BY position, created_at, id", [tripId, day])).rows.map((r) => r.id);
+        const from = order.indexOf(itemId), to = from + (input.move === "up" ? -1 : 1);
+        if (to >= 0 && to < order.length) [order[from], order[to]] = [order[to]!, order[from]!];
+        await db.query(
+          `UPDATE trip_items i SET position = o.position - 1 FROM unnest($2::uuid[]) WITH ORDINALITY AS o(id, position)
+            WHERE i.id = o.id AND i.trip_id = $1`,
+          [tripId, order],
+        );
+      }
+    });
+    return c.body(null, 204);
+  })
+  .delete("/trips/:id/items/:itemId", async (c) => {
+    const tripId = param(c.req.param("id"));
+    const itemId = param(c.req.param("itemId"));
+    const userId = c.get("userId");
+    await asUser(userId, async (db) => {
+      await membership(db, tripId, userId);
+      const done = await db.query("DELETE FROM trip_items WHERE id = $1 AND trip_id = $2", [itemId, tripId]);
+      if (!done.rowCount) throw notFound();
+    });
+    return c.body(null, 204);
   })
   .post("/trips/:id/expenses", async (c) => {
     const tripId = param(c.req.param("id"));

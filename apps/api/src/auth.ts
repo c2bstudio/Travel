@@ -12,16 +12,16 @@ const derive = promisify(argon2);
 const PARAMS = { memory: 19456, passes: 2, parallelism: 1, tagLength: 32 }; // OWASP argon2id minimum
 const SESSION_DAYS = 7;
 const IDLE = "24 hours";
-const COOKIE = "__Host-sid";
+export const COOKIE = "__Host-sid";
 
 export const sha256 = (s: string) => createHash("sha256").update(s).digest();
 
-async function hashPassword(password: string, salt = randomBytes(16)): Promise<string> {
+export async function hashPassword(password: string, salt = randomBytes(16)): Promise<string> {
   const tag = await derive("argon2id", { ...PARAMS, message: password, nonce: salt });
   return `${salt.toString("base64")}.${tag.toString("base64")}`;
 }
 
-async function verifyPassword(password: string, stored: string): Promise<boolean> {
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
   const [salt = "", tag = ""] = stored.split(".");
   const actual = (await hashPassword(password, Buffer.from(salt, "base64"))).split(".")[1]!;
   return actual.length === tag.length && timingSafeEqual(Buffer.from(actual), Buffer.from(tag));
@@ -35,7 +35,7 @@ const DUMMY = hashPassword(randomBytes(16).toString("hex"));
 const wantsToken = (c: Context<Env>) => c.req.header("x-client") === "mobile" && !c.req.header("origin");
 
 const bearer = (c: Context<Env>) => /^Bearer +([\w-]{20,100})$/i.exec(c.req.header("authorization") ?? "")?.[1];
-const sessionToken = (c: Context<Env>) => (c.req.header("authorization") ? bearer(c) : getCookie(c, COOKIE));
+export const sessionToken = (c: Context<Env>) => (c.req.header("authorization") ? bearer(c) : getCookie(c, COOKIE));
 
 /** Starts a session and returns what to add to the response body: the token for mobile, nothing for browsers. */
 async function startSession(c: Context<Env>, userId: string, checkedHash: string): Promise<{ token?: string }> {

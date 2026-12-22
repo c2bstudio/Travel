@@ -29,6 +29,16 @@ Wide screens have a side menu; phones have a bottom bar.
 | Detailed map cannot load | Falls back to the plain map | **Not tested** |
 | Reduced motion turned on | No animation | Code review |
 
+## Map, day plan and photos
+
+| Scenario | Expected | Checked by |
+|---|---|---|
+| Filter by opening, details or rating; sort | Only matching places, in the chosen order | API test |
+| Press plus on a place card | Added to the chosen trip and day in the plan beside the map | Browser |
+| Give a stop a time, reorder, remove | Saved for everyone on the trip | API test, browser |
+| Place with a linked picture | That picture, with author and licence | Browser |
+| Place without one | A photo taken within 500 m, marked "Nearby", or "No photo yet" | API test, browser |
+
 ## Design
 
 daisyUI on Tailwind with a small-corner theme, Lucide icons, no emoji. The stylesheet is built from `apps/api/web/app.css` when the server starts (`npm run build:css -w @trailmate/api`).
@@ -38,6 +48,7 @@ daisyUI on Tailwind with a small-corner theme, Lucide icons, no emoji. The style
 | Item | Needs |
 |---|---|
 | Google ratings, reviews and photos | A billed Google Maps key; Trailmate shows its own reviews instead |
+| Photos | From Wikimedia Commons, which has few pictures of individual businesses. The browser loads them from Wikimedia. Store lookups in the database before real traffic |
 | Listings outside Goa | Import that region (`npm run import:osm -- south,west,north,east`) |
 | Moderating or reporting reviews | Not built; needed before public launch |
 | Location search | Uses the free Nominatim service: the search words are sent to OpenStreetMap, at most one request a second. Replace it before real traffic |

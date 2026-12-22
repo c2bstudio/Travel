@@ -1,5 +1,7 @@
 // The map: search by category, click any place or map label, read about it and act on it.
 import * as maplibregl from "/vendor/maplibre-gl.mjs";
+import { photo } from "./photo.js";
+import { dayPlan } from "./plan.js";
 import { $, api, ask, busy, CATEGORIES, day, field, h, icon, loading, select, session, submit, toast } from "./core.js";
 
 maplibregl.setWorkerUrl("/vendor/maplibre-gl-worker.mjs");
@@ -7,7 +9,7 @@ maplibregl.setWorkerUrl("/vendor/maplibre-gl-worker.mjs");
 const HOME = { center: [73.8278, 15.4909], zoom: 11 }; // Panaji
 const RADIUS = { walk: "2000", bike: "10000", car: "30000", public: "10000" };
 let map, pin, markers = [], category = null, latest = 0, opened = 0, searched = 0, asked = null;
-let root, panel, detail, list, status, more, filters;
+let root, top, bottom, detail, list, status, more, filters, plan, planBox;
 
 function build() {
   root = $("#explore");
@@ -32,7 +34,7 @@ function build() {
       throw error;
     }
   }) },
-    h("div join w-full", {}, h("label input join-item w-full", {}, icon("search"), box), h("button btn btn-primary join-item", { type: "submit" }, "Search")),
+    h("div join w-full shadow-lg", {}, h("label input join-item w-full", {}, icon("search"), box), h("button btn btn-primary join-item", { type: "submit" }, "Search")),
     found);
   // listings are suggested as you type; the Search button also looks up towns and addresses
   let typing;
@@ -52,28 +54,55 @@ function build() {
     }, 250);
   });
 
-  filters = h("form flex flex-col gap-2", { onsubmit: (e) => { e.preventDefault(); run(); }, onchange: () => run() },
-    h("div flex flex-wrap gap-3 items-center text-sm", {},
-      select({ name: "radius", "aria-label": "Distance", class: "select-sm !w-28" }, [["2000", "2 km"], ["10000", "10 km"], ["30000", "30 km"]], RADIUS[session.prefs?.transport] ?? "10000"),
-      h("label flex items-center gap-1", {}, h("input checkbox checkbox-sm", { type: "checkbox", name: "open_now", value: "1" }), "Open now"),
-      h("label flex items-center gap-1", {}, h("input checkbox checkbox-sm", { type: "checkbox", name: "veg", value: "1" }), "Vegetarian food")),
-    h("button btn btn-sm btn-primary", { type: "submit" }, "Search this area"));
+  const check = (name, label) => h("label flex items-center gap-2", {}, h("input checkbox checkbox-sm", { type: "checkbox", name, value: "1" }), label);
+  const count = h("span");
+  filters = h("form flex flex-col gap-3 bg-base-100 rounded-box shadow-xl p-3 text-sm max-w-md", { hidden: true, "aria-label": "Filters", onsubmit: (e) => { e.preventDefault(); run(); }, onchange: () => {
+    const used = [...new FormData(filters)].filter(([key, value]) => key !== "radius" && !["", "recommended"].includes(value)).length;
+    count.textContent = used ? ` (${used})` : "";
+    run();
+  } },
+    h("div grid grid-cols-3 gap-2", {},
+      field("Distance", select({ name: "radius", class: "select-sm" }, [["2000", "2 km"], ["5000", "5 km"], ["10000", "10 km"], ["30000", "30 km"], ["50000", "50 km"]], RADIUS[session.prefs?.transport] ?? "10000")),
+      field("Opening", select({ name: "opening", class: "select-sm" }, [["", "Any"], ["open_now", "Open now"], ["closed_now", "Closed now"], ["open_24h", "Open 24 hours"]])),
+      field("Sort by", select({ name: "sort", class: "select-sm" }, [["recommended", "Recommended"], ["nearest", "Nearest"], ["rating", "Top rated"]]))),
+    h("div grid grid-cols-2 gap-2", {},
+      check("reviewed", "Rated 4 and above"), check("veg", "Vegetarian food"), check("wheelchair", "Wheelchair access"), check("wifi", "Wi-Fi"),
+      check("outdoor", "Outdoor seating"), check("phone", "Has a phone number"), check("website", "Has a website")),
+    h("p text-xs opacity-60", {}, "Many places do not list these details, so a filter can hide good ones."),
+    h("div flex gap-2", {}, h("button btn btn-sm btn-primary", { type: "submit" }, "Search this area"),
+      h("button btn btn-sm btn-ghost", { type: "button", onclick: () => { filters.reset(); count.textContent = ""; run(); } }, "Clear")));
 
-  const chips = h("div flex gap-2 overflow-x-auto lg:flex-wrap lg:overflow-visible shrink-0 pb-1", { role: "group", "aria-label": "Looking for" },
-    Object.entries(CATEGORIES).map(([key, [label, name]]) =>
-      h("button btn btn-sm choice btn-outline border-base-300 shrink-0", { type: "button", "data-category": key, "aria-pressed": "false", onclick: () => choose(key) }, icon(name, "!w-4 !h-4"), label)));
+  const toggle = h("button btn btn-sm btn-neutral shrink-0", { type: "button", "aria-expanded": "false", onclick: () => {
+    filters.hidden = !filters.hidden;
+    toggle.setAttribute("aria-expanded", String(!filters.hidden));
+  } }, icon("sliders-horizontal", "!w-4 !h-4"), "Filters", count);
+  const chips = h("div flex gap-2 overflow-x-auto lg:flex-wrap lg:overflow-visible pb-1", { role: "group", "aria-label": "Looking for" }, toggle,
+    Object.entries(CATEGORIES).map(([key, [label]]) =>
+      h("button btn btn-sm choice bg-base-100 border-base-300 shrink-0", { type: "button", "data-category": key, "aria-pressed": "false", onclick: () => choose(key) }, label)));
 
-  panel = h("div absolute z-10 bottom-0 inset-x-0 max-h-[55%] lg:inset-y-3 lg:left-3 lg:right-auto lg:w-96 lg:max-h-none overflow-y-auto bg-base-100 rounded-box shadow-xl p-3 flex flex-col gap-3",
-    {}, finder, chips, filters, status, list, more);
-  detail = h("div sheet absolute z-20 inset-x-0 bottom-0 max-h-[85%] lg:inset-y-3 lg:right-3 lg:left-auto lg:w-96 lg:max-h-none overflow-y-auto bg-base-100 rounded-box shadow-2xl", { hidden: true, role: "dialog", "aria-label": "Place details" });
-  const tools = h("div absolute z-10 top-3 right-3 flex flex-col gap-2", {},
+  status = h("p text-sm bg-base-100 rounded-field shadow px-3 py-1 self-start", { role: "status" });
+  list = h("ol flex gap-3 items-stretch");
+  more = h("button btn btn-outline bg-base-100 shrink-0 self-center", { type: "button", hidden: true }, "Show more");
+  more.addEventListener("click", () => load(Number(more.dataset.offset)));
+
+  finder.lastChild.className = "flex flex-col gap-1 bg-base-100 rounded-box shadow-xl max-h-72 overflow-y-auto empty:hidden";
+  top = h("div absolute z-20 top-2 left-2 right-2 lg:top-3 lg:left-3 lg:right-[22.5rem] flex flex-col gap-2 pointer-events-none [&>*]:pointer-events-auto", {},
+    h("div w-full max-w-md", {}, finder), chips, filters);
+  bottom = h("div absolute z-10 bottom-2 left-2 right-2 lg:bottom-6 lg:left-3 lg:right-[22.5rem] flex flex-col gap-2", {},
+    status, h("div flex gap-3 overflow-x-auto pb-2", {}, list, more));
+  planBox = h("aside absolute z-30 lg:z-10 inset-x-0 bottom-0 max-h-[75%] lg:inset-y-3 lg:left-auto lg:right-3 lg:w-80 lg:max-h-none overflow-y-auto bg-base-100 rounded-box shadow-xl p-4 flex-col gap-3 hidden lg:flex", { "aria-label": "Day plan" });
+  const planBody = h("div flex flex-col gap-3 grow");
+  planBox.append(h("button btn btn-sm self-end lg:hidden", { type: "button", onclick: () => planBox.classList.add("hidden") }, "Close plan"), planBody);
+  plan = dayPlan(planBody, (id) => open(id, true));
+  detail = h("div sheet absolute z-40 inset-x-0 bottom-0 max-h-[85%] lg:inset-y-3 lg:right-3 lg:left-auto lg:w-96 lg:max-h-none overflow-y-auto bg-base-100 rounded-box shadow-2xl", { hidden: true, role: "dialog", "aria-label": "Place details" });
+  const tools = h("div absolute z-10 top-32 lg:top-3 right-2 lg:right-[21.5rem] flex flex-col gap-2", {},
+    h("button btn btn-sm lg:hidden", { type: "button", onclick: () => planBox.classList.remove("hidden") }, "Day plan"),
     h("button btn btn-square btn-sm", { type: "button", title: "World view", "aria-label": "World view", onclick: () => map.flyTo({ center: [30, 20], zoom: 1.4 }) }, icon("globe")),
     h("button btn btn-square btn-sm", { type: "button", title: "Go to Goa", "aria-label": "Go to Goa", onclick: () => map.flyTo(HOME) }, icon("map-pin")),
     h("button btn btn-square btn-sm", { type: "button", title: "Use my location", "aria-label": "Use my location", onclick: locate }, icon("locate-fixed")));
-  root.replaceChildren(mapBox, panel, tools, detail);
+  root.replaceChildren(mapBox, top, bottom, tools, planBox, detail);
 
   map = new maplibregl.Map({ container: mapBox, ...HOME, style: "https://tiles.openfreemap.org/styles/liberty" });
-  map.addControl(new maplibregl.NavigationControl(), "bottom-right");
   // plain raster tiles if the detailed map cannot be fetched
   map.once("error", () => {
     if (!map.isStyleLoaded()) map.setStyle({ version: 8, sources: { osm: { type: "raster", tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"], tileSize: 256, attribution: "© OpenStreetMap contributors" } }, layers: [{ id: "osm", type: "raster", source: "osm" }] });
@@ -105,7 +134,7 @@ async function mapClick(e) {
   // a label we have no listing for: a country, a town, or a shop outside the loaded region
   const kind = String(f.properties.class ?? f.sourceLayer ?? "place").replaceAll("_", " ");
   show(
-    header(f.properties["name:latin"] || name, kind, "map-pin"),
+    header(f.properties["name:latin"] || name, kind),
     h("div p-4 flex flex-col gap-3", {},
       h("p text-sm opacity-70", {}, "There is no listing under this name. Full details appear for places in areas that have been loaded."),
       h("div flex gap-2 flex-wrap", {}, directions(lat, lng), h("button btn btn-sm", { type: "button", onclick: () => map.flyTo({ center: [lng, lat], zoom: Math.min(map.getZoom() + 3, 16) }) }, icon("zoom-in"), "Zoom here"))),
@@ -113,13 +142,13 @@ async function mapClick(e) {
 }
 
 function showFound(into, { places, locations, locationsUnavailable, typing }) {
-  const row = (iconName, name, detail, onclick) =>
-    h("button btn btn-ghost h-auto justify-start gap-3 py-2 text-left font-normal", { type: "button", onclick }, icon(iconName, "text-primary"),
+  const row = (name, detail, onclick) =>
+    h("button btn btn-ghost h-auto justify-start gap-3 py-2 text-left font-normal", { type: "button", onclick },
       h("span min-w-0", {}, h("span block font-semibold break-words", {}, name), h("span block text-xs opacity-60", {}, detail)));
   const heading = (text) => h("h3 text-xs font-bold uppercase opacity-60 px-2 pt-1", {}, text);
   into.replaceChildren(
-    ...(places.length ? [heading("Places"), ...places.map((p) => row(CATEGORIES[p.category]?.[1] ?? "map-pin", p.name, CATEGORIES[p.category]?.[0] ?? "Place", () => { into.replaceChildren(); open(p.id, true); }))] : []),
-    ...(locations.length ? [heading("Locations"), ...locations.map((l) => row("map-pin", l.name, l.detail, () => { into.replaceChildren(); goTo(l); }))] : []),
+    ...(places.length ? [heading("Places"), ...places.map((p) => row(p.name, CATEGORIES[p.category]?.[0] ?? "Place", () => { into.replaceChildren(); open(p.id, true); }))] : []),
+    ...(locations.length ? [heading("Locations"), ...locations.map((l) => row(l.name, l.detail, () => { into.replaceChildren(); goTo(l); }))] : []),
     ...(!places.length && !locations.length && !locationsUnavailable && !typing ? [h("p text-sm px-2", {}, "Nothing matches. Check the spelling or try a nearby town.")] : []),
     ...(typing ? [h("p text-xs opacity-60 px-2", {}, "Press Search to find towns and addresses.")] : []),
     ...(locationsUnavailable ? [h("p text-sm opacity-70 px-2", {}, "Town and address search is busy. Press Search again in a moment.")] : []),
@@ -138,10 +167,13 @@ function goTo({ name, lat, lng }) {
 const directions = (lat, lng) =>
   h("a btn btn-sm btn-primary", { href: `https://www.openstreetmap.org/directions?${new URLSearchParams({ to: `${lat},${lng}` })}`, target: "_blank", rel: "noopener noreferrer" }, icon("navigation"), "Directions");
 
-const header = (title, sub, name) =>
-  h("div hero p-4 flex items-start gap-3 sticky top-0 z-10", {}, icon(name, "!w-8 !h-8"),
-    h("div min-w-0 flex-1", {}, h("h2 text-lg font-bold break-words", {}, title), h("p text-sm opacity-80 capitalize", {}, sub)),
-    h("button btn btn-sm btn-square btn-ghost", { type: "button", "aria-label": "Close details", onclick: close }, icon("x")));
+const header = (title, sub, id) => {
+  const [picture, credit] = id ? photo(id, title, "w-full h-44 !rounded-none") : [null, null];
+  return h("div", {}, picture, h("div px-4", {}, credit),
+    h("div p-4 pb-0 flex items-start gap-3", {},
+      h("div min-w-0 flex-1", {}, h("h2 text-lg font-bold break-words", {}, title), h("p text-sm opacity-70 capitalize", {}, sub)),
+      h("button btn btn-sm btn-square btn-ghost", { type: "button", "aria-label": "Close details", onclick: close }, icon("x"))));
+};
 
 function show(...children) {
   detail.hidden = false;
@@ -165,12 +197,12 @@ async function open(id, fly = false) {
     place = await api(`/places/${id}`);
     if (session.user) [own, { trips }] = await Promise.all([api(`/me/places/${id}`), api("/trips")]);
   } catch (e) {
-    if (mine === opened) show(header("Could not load", "", "triangle-alert"), h("div p-4", {}, e.message, h("button btn btn-sm ml-2", { type: "button", onclick: () => open(id, fly) }, "Try again")));
+    if (mine === opened) show(header("Could not load", ""), h("div p-4", {}, e.message, h("button btn btn-sm ml-2", { type: "button", onclick: () => open(id, fly) }, "Try again")));
     return;
   }
   if (mine !== opened) return;
   if (fly) map.flyTo({ center: [place.lng, place.lat], zoom: 16 });
-  const [label, iconName] = CATEGORIES[place.category] ?? ["Place", "map-pin"];
+  const [label] = CATEGORIES[place.category] ?? ["Place"];
   const redraw = () => (mine === opened ? open(id) : null);
   const row = (name, content) => content && h("li flex gap-3 items-start", {}, icon(name, "text-primary mt-0.5"), h("div min-w-0 break-words", {}, content));
 
@@ -185,6 +217,7 @@ async function open(id, fly = false) {
     add = h("form flex gap-2 items-end", { onsubmit: submit(async (v) => {
       await api(`/trips/${v.trip}/items`, "POST", { placeId: id, day: Number(v.day) });
       toast(`Added to ${trips.find((t) => t.id === v.trip).name}`, "ok");
+      await plan.refresh();
     }) },
       field("Add to trip", select({ name: "trip" }, trips.map((t) => [t.id, t.name]))),
       field("Day", select({ name: "day", class: "!w-24" }, Array.from({ length: 14 }, (_, d) => [d, `Day ${d + 1}`]))),
@@ -194,7 +227,7 @@ async function open(id, fly = false) {
   }
 
   show(
-    header(place.name, label, iconName),
+    header(place.name, label, id),
     h("div p-4 flex flex-col gap-4 stagger", {},
       h("div flex items-center gap-2 flex-wrap text-sm", {},
         place.reviewCount ? [h("strong", {}, place.rating.toFixed(1)), stars(place.rating), h("span opacity-70", {}, `(${place.reviewCount})`)] : h("span opacity-70", {}, "No reviews yet"),
@@ -257,7 +290,7 @@ function signInFirst() {
 
 function choose(key) {
   category = key;
-  for (const b of panel.querySelectorAll("[data-category]")) b.setAttribute("aria-pressed", String(b.dataset.category === key));
+  for (const b of top.querySelectorAll("[data-category]")) b.setAttribute("aria-pressed", String(b.dataset.category === key));
   close();
   run();
 }
@@ -265,7 +298,8 @@ function choose(key) {
 function run() {
   if (!category) return choose("attraction");
   const { lat, lng } = map.getCenter().wrap();
-  asked = { ...Object.fromEntries(new FormData(filters)), category, lat, lng };
+  const { opening, ...chosen } = Object.fromEntries(new FormData(filters));
+  asked = { ...chosen, ...(opening ? { [opening]: "1" } : {}), category, lat, lng };
   if (category !== "restaurant") delete asked.veg;
   return load();
 }
@@ -283,15 +317,22 @@ async function load(offset = 0) {
     const { places, total, nextOffset } = await api(`/discover?${new URLSearchParams({ ...asked, offset })}`);
     if (mine !== latest) return;
     for (const p of places) {
-      const marker = new maplibregl.Marker({ color: "#0f6b6b" }).setLngLat([p.lng, p.lat]).addTo(map);
+      const marker = new maplibregl.Marker({ color: "#1f6f46" }).setLngLat([p.lng, p.lat]).addTo(map);
       marker.getElement().setAttribute("aria-label", p.name);
       marker.getElement().addEventListener("click", (e) => { e.stopPropagation(); open(p.id, true); });
       markers.push(marker);
-      list.append(h("li view", {}, h("button lift w-full text-left border border-base-300 rounded-field p-3 cursor-pointer", { type: "button", onclick: () => open(p.id, true) },
-        h("div font-semibold", {}, p.name),
-        p.reviewCount > 0 && h("div flex items-center gap-1 text-xs", {}, stars(p.rating), h("span opacity-70", {}, `${p.rating.toFixed(1)} (${p.reviewCount})`)),
-        h("div text-xs opacity-70", {}, p.why),
-        p.openNow !== null && h("span badge badge-sm mt-1", { class: p.openNow ? "badge-success" : "badge-error" }, p.openNow ? "Open now" : "Closed now"))));
+      const [picture, credit] = photo(p.id, p.name, "w-full h-28");
+      const add = h("button btn btn-sm btn-square btn-outline border-base-300 shrink-0", { type: "button", "aria-label": `Add ${p.name} to the day plan` }, icon("plus"));
+      add.addEventListener("click", () => busy(add, () => plan.add(p.id)));
+      list.append(h("li view lift w-56 shrink-0 flex flex-col gap-1 bg-base-100 border border-base-300 rounded-box shadow-lg p-2", {},
+        h("button text-left flex flex-col gap-1 cursor-pointer", { type: "button", onclick: () => open(p.id, true) },
+          picture,
+          h("span font-semibold text-sm line-clamp-2", {}, p.name),
+          h("span text-xs opacity-70", {}, `${(p.distanceM / 1000).toFixed(1)} km away${p.openNow === null ? "" : p.openNow ? ", open now" : ", closed now"}`)),
+        h("div mt-auto flex items-center justify-between gap-2", {},
+          p.reviewCount > 0 ? h("span flex items-center gap-1 text-xs", {}, stars(p.rating), `(${p.reviewCount})`) : h("span text-xs opacity-60", {}, "No reviews yet"),
+          add),
+        credit));
     }
     status.textContent = total ? `Showing ${offset + places.length} of ${total === 500 ? "500 or more" : total}` : "No places found here. Try a wider distance or clear a filter. If nothing shows at any distance, this area may not be loaded yet.";
     more.hidden = nextOffset === null;
@@ -327,8 +368,9 @@ export function explore(placeId, wanted) {
     if (!list.childElementCount) status.textContent = "Pick a category, or select any name on the map.";
   }
   map.resize();
-  // the search panel covers part of the map: keep pins and the search centre in the part still visible
-  map.setPadding(innerWidth < 1024 ? { top: 0, right: 0, left: 0, bottom: panel.offsetHeight } : { top: 0, right: 0, bottom: 0, left: panel.offsetWidth + 12 });
+  // the panels cover part of the map: keep pins and the search centre in the part still visible
+  map.setPadding(innerWidth < 1024 ? { top: 110, right: 0, left: 0, bottom: 240 } : { top: 110, right: 332, bottom: 250, left: 0 });
+  plan.refresh();
   if (wanted && CATEGORIES[wanted]) choose(wanted);
   if (placeId) open(placeId, true);
 }

@@ -77,3 +77,5 @@ The project `CLAUDE.md` restates the user's global rules (endpoint order, cookie
 - Tailwind only generates class names it can read as separate words: in `h()` specs separate classes with spaces, never dots.
 - A library's plain CSS beats Tailwind utilities (they sit in a cascade layer). Size a map or widget container with properties the library does not set, and check its measured height in the browser.
 - Database changes go in `db/migrations` as files that are safe to run again; `schema.sql` alone never reaches an existing database.
+- `npm run dev` does not apply migrations: after adding one, run `npm run db:up` before testing in the browser (tests build their own database, so they pass either way).
+- A free outside service can be overloaded or move its files to a new host: keep a second source, do not cache failures, and try the real call once before trusting a mocked test.

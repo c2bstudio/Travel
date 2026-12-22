@@ -1,4 +1,4 @@
-import { api, ask, busy, card, CATEGORIES, day, empty, field, h, icon, input, loading, money, page, select, session, submit, toast, toMinor } from "./core.js";
+import { api, ask, busy, card, day, empty, field, h, icon, input, loading, money, page, select, session, submit, toast, toMinor } from "./core.js";
 
 const CURRENCIES = ["INR", "USD", "EUR", "GBP", "AED", "SGD", "THB", "LKR"]; // same list as packages/shared/src/fx.ts
 
@@ -68,8 +68,8 @@ export async function tripPage(view, id, tab, mine) {
           const move = (label, iconName, direction) => h("button btn btn-ghost btn-xs btn-square", { type: "button", "aria-label": `Move ${i.name} ${label}`, onclick: (e) => change(e.currentTarget, `/items/${i.id}`, "PATCH", { move: direction }) }, icon(iconName, "!w-4 !h-4"));
           const pick = select({ "aria-label": `Day for ${i.name}`, class: "select-xs !w-24" }, Array.from({ length: Math.max(14, d + 1) }, (_, k) => [k, `Day ${k + 1}`]), d);
           pick.addEventListener("change", () => change(pick, `/items/${i.id}`, "PATCH", { day: Number(pick.value) }));
-          return h("li", {}, n > 0 && h("hr"), h("div timeline-middle", {}, icon(CATEGORIES[i.category]?.[1] ?? "map-pin", "text-primary")),
-            h("div timeline-end w-full mb-3 pl-2", {}, h("div font-medium", {}, i.name),
+          return h("li", {}, n > 0 && h("hr"), h("div timeline-middle", {}, h("span block w-2.5 h-2.5 rounded-full bg-primary")),
+            h("div timeline-end w-full mb-3 pl-2", {}, h("div font-medium", {}, i.time ? `${i.time} ${i.name}` : i.name),
               h("div flex gap-1 items-center flex-wrap", {}, pick,
                 n > 0 && move("earlier", "arrow-up", "up"), n < all.length - 1 && move("later", "arrow-down", "down"),
                 h("button btn btn-ghost btn-xs", { type: "button", "aria-label": `Remove ${i.name}`, onclick: (e) => change(e.currentTarget, `/items/${i.id}`, "DELETE") }, "Remove"))),

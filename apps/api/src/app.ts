@@ -7,6 +7,7 @@ import { account } from "./account";
 import { auth } from "./auth";
 import { discover } from "./discover";
 import { problem, Problem, type Env } from "./http";
+import { photos } from "./photos";
 import { me, places } from "./places";
 import { search } from "./search";
 import { trips } from "./trips";
@@ -28,7 +29,7 @@ app.use(
       defaultSrc: ["'self'"],
       scriptSrc: ["'self'"],
       styleSrc: ["'self'"],
-      imgSrc: ["'self'", "data:", "blob:", "https://tiles.openfreemap.org", "https://tile.openstreetmap.org"],
+      imgSrc: ["'self'", "data:", "blob:", "https://tiles.openfreemap.org", "https://tile.openstreetmap.org", "https://upload.wikimedia.org", "https://thumb.wikimedia.org"],
       connectSrc: ["'self'", "https://tiles.openfreemap.org", "https://tile.openstreetmap.org"],
       workerSrc: ["'self'", "blob:"],
       objectSrc: ["'none'"],
@@ -56,6 +57,7 @@ app.route("/v1/auth", auth);
 app.route("/v1/account", account);
 app.route("/v1", discover);
 app.route("/v1", places);
+app.route("/v1", photos);
 app.route("/v1", search);
 app.route("/v1/me", me);
 app.route("/v1", trips);

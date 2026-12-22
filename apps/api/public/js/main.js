@@ -18,10 +18,10 @@ function chrome(route, full) {
   $("#dock").hidden = full;
   const items = session.user ? MENU : [MENU[1], ["signin", "Sign in", "log-in"]];
   $("#side-menu").replaceChildren(...items.map(([key, label, name]) =>
-    h("li", {}, h("a", { href: `#/${key}`, class: key === route ? "menu-active" : "", "aria-current": key === route ? "page" : null }, icon(name), label))));
+    h("li", {}, h("a flex flex-col gap-1 px-1 py-2 text-[11px]", { href: `#/${key}`, class: key === route ? "menu-active" : "", "aria-current": key === route ? "page" : null }, icon(name), label))));
   $("#dock").replaceChildren(...items.map(([key, label, name]) =>
     h("a", { href: `#/${key}`, class: key === route ? "dock-active text-primary" : "", "aria-current": key === route ? "page" : null }, icon(name), h("span dock-label", {}, label))));
-  $("#side-user").textContent = session.user ? `Signed in as ${session.user}` : "You are browsing as a guest";
+  $("#side-user").textContent = session.user ? session.user.split(" ")[0] : "Guest";
 }
 
 function render() {

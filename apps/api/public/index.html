@@ -8,14 +8,14 @@
   <link rel="stylesheet" href="/app.css">
 </head>
 <body class="bg-base-200 text-base-content min-h-dvh">
-  <div id="shell" class="lg:grid lg:grid-cols-[15rem_1fr] min-h-dvh">
-    <aside id="sidebar" class="hidden lg:flex flex-col gap-4 bg-neutral text-neutral-content p-4 sticky top-0 h-dvh">
-      <a href="#/home" class="flex items-center gap-2 text-xl font-bold"><svg class="icon"><use href="/icons.svg#compass"/></svg>Trailmate</a>
+  <div id="shell" class="lg:grid lg:grid-cols-[5.5rem_1fr] min-h-dvh">
+    <aside id="sidebar" class="hidden lg:flex flex-col items-center gap-4 bg-base-100 border-r border-base-300 py-4 px-1 sticky top-0 h-dvh">
+      <a href="#/home" class="flex flex-col items-center text-primary text-xs font-bold"><svg class="icon !w-7 !h-7"><use href="/icons.svg#compass"/></svg>Trailmate</a>
       <nav aria-label="Main"><ul class="menu w-full p-0 gap-1" id="side-menu"></ul></nav>
-      <div class="mt-auto text-sm" id="side-user"></div>
+      <div class="mt-auto text-[11px] text-center opacity-60 break-words w-full" id="side-user"></div>
     </aside>
     <div class="min-w-0 flex flex-col">
-      <header id="topbar" class="lg:hidden navbar bg-neutral text-neutral-content min-h-14 px-4 justify-between">
+      <header id="topbar" class="lg:hidden navbar bg-base-100 border-b border-base-300 text-primary min-h-14 px-4 justify-between">
         <a href="#/home" class="flex items-center gap-2 font-bold"><svg class="icon"><use href="/icons.svg#compass"/></svg>Trailmate</a>
       </header>
       <main id="view" tabindex="-1" class="flex-1 min-w-0 pb-20 lg:pb-0"></main>

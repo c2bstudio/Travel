@@ -76,7 +76,8 @@ export const trips = new Hono<Env>()
       const trip = (await db.query("SELECT id, name, base_currency AS currency FROM trips WHERE id = $1", [tripId])).rows[0];
       const members = (await db.query("SELECT id, display_name AS name, role, upi_id AS upi FROM trip_members WHERE trip_id = $1 ORDER BY joined_at, id LIMIT 100", [tripId])).rows;
       const items = (await db.query(
-        `SELECT i.id, i.day_index AS day, p.name, p.category FROM trip_items i JOIN places p ON p.id = i.place_id
+        `SELECT i.id, i.day_index AS day, to_char(i.visit_time, 'HH24:MI') AS time, i.place_id AS "placeId",
+                p.name, p.category, ST_Y(p.geom::geometry) AS lat, ST_X(p.geom::geometry) AS lng FROM trip_items i JOIN places p ON p.id = i.place_id
           WHERE i.trip_id = $1 ORDER BY i.day_index, i.position, i.created_at LIMIT 200`, [tripId])).rows;
       const expenses = (await db.query(
         `SELECT e.id, e.title, e.base_amount_minor AS amount, e.paid_by AS "paidBy", e.voided_at IS NOT NULL AS voided,
@@ -210,7 +211,8 @@ export const trips = new Hono<Env>()
     const tripId = param(c.req.param("id"));
     const itemId = param(c.req.param("itemId"));
     const userId = c.get("userId");
-    const input = await body(c, z.strictObject({ day: z.number().int().min(0).max(365).optional(), move: z.enum(["up", "down"]).optional() }));
+    const input = await body(c, z.strictObject({ day: z.number().int().min(0).max(365).optional(), move: z.enum(["up", "down"]).optional(),
+      time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional() }));
     await asUser(userId, async (db) => {
       await membership(db, tripId, userId);
       await lockTrip(db, tripId);
@@ -224,6 +226,7 @@ export const trips = new Hono<Env>()
           [itemId, tripId, day],
         );
       }
+      if (input.time !== undefined) await db.query("UPDATE trip_items SET visit_time = $3 WHERE id = $1 AND trip_id = $2", [itemId, tripId, input.time]);
       if (input.move) {
         const order = (await db.query<{ id: string }>(
           "SELECT id FROM trip_items WHERE trip_id = $1 AND day_index = $2 ORDER BY position, created_at, id", [tripId, day])).rows.map((r) => r.id);

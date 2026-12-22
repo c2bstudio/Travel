@@ -415,6 +415,39 @@ describe("api", () => {
     net.mockRestore();
   });
 
+  it("filters by opening and listed details, sorts by distance, and keeps a stop's time", async () => {
+    for (const [n, name, tags] of [[61001, "Fil Always", { opening_hours: "24/7", wheelchair: "yes" }], [61002, "Fil Plain", {}]] as const) {
+      await pool.query("INSERT INTO places (osm_id, osm_type, category, name, geom, tags) VALUES ($1, 'n', 'viewpoint', $2, ST_SetSRID(ST_MakePoint(73 + ($1::bigint - 61000) * 0.01, 14), 4326)::geography, $3) ON CONFLICT DO NOTHING", [n, name, JSON.stringify(tags)]);
+    }
+    const names = async (extra: string) => ((await (await app.request(`/v1/discover?lat=14&lng=73.02&category=viewpoint&${extra}`)).json()) as { places: { id: string; name: string }[] }).places.map((p) => p.name);
+    expect(await names("wheelchair=1")).toEqual(["Fil Always"]);
+    expect(await names("open_now=1")).toEqual(["Fil Always"]);
+    expect(await names("closed_now=1")).toEqual([]);
+    expect(await names("sort=nearest")).toEqual(["Fil Plain", "Fil Always"]);
+
+    const planner = await user("Planner");
+    const made = (await (await send(planner.cookie, "POST", "/trips", { name: "Times", displayName: "Planner" })).json()) as { id: string };
+    const placeId = (await pool.query<{ id: string }>("SELECT id FROM places WHERE osm_id = 61001")).rows[0]!.id;
+    await send(planner.cookie, "POST", `/trips/${made.id}/items`, { placeId, day: 0 });
+    const items = async () => ((await (await send(planner.cookie, "GET", `/trips/${made.id}`)).json()) as { items: { id: string; time: string | null; lat: number }[] }).items;
+    const [stop] = await items();
+    expect((await send(planner.cookie, "PATCH", `/trips/${made.id}/items/${stop!.id}`, { time: "25:00" })).status).toBe(400);
+    expect((await send(planner.cookie, "PATCH", `/trips/${made.id}/items/${stop!.id}`, { time: "09:30" })).status).toBe(204);
+    expect((await items())[0]).toMatchObject({ time: "09:30", lat: 14 });
+  });
+
+  it("returns a credited photo and never a link outside Wikimedia", async () => {
+    const made = async (osm: number) => (await pool.query<{ id: string }>(
+      "INSERT INTO places (osm_id, osm_type, category, name, geom) VALUES ($1, 'n', 'viewpoint', 'Pho', ST_SetSRID(ST_MakePoint(73, 15), 4326)::geography) ON CONFLICT (osm_type, osm_id) DO UPDATE SET name = 'Pho' RETURNING id", [osm])).rows[0]!.id;
+    const [id, id2] = [await made(62001), await made(62002)];
+    const reply = (thumburl: string) => new Response(JSON.stringify({ query: { pages: { 1: { imageinfo: [{ mime: "image/jpeg", thumburl, descriptionurl: "https://commons.wikimedia.org/wiki/File:A.jpg", extmetadata: { Artist: { value: "<a href=x>Asha</a>" }, LicenseShortName: { value: "CC BY-SA 4.0" } } }] } } } }));
+    const net = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(reply("https://thumb.wikimedia.org/a.jpg")).mockResolvedValue(reply("https://elsewhere.example/a.jpg"));
+    const good = await (await app.request(`/v1/places/${id}/photo`)).json();
+    expect(good).toEqual({ photo: { src: "https://thumb.wikimedia.org/a.jpg", page: "https://commons.wikimedia.org/wiki/File:A.jpg", credit: "Asha", license: "CC BY-SA 4.0", nearby: true } });
+    expect(await (await app.request(`/v1/places/${id2}/photo`)).json()).toEqual({ photo: null, unavailable: true });
+    net.mockRestore();
+  });
+
   it("returns 404 to outsiders on every trip route", async () => {
     const m = members[0]!.id;
     const routes: [string, string, unknown?][] = [

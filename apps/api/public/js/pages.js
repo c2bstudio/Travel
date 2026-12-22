@@ -1,6 +1,7 @@
 // Home dashboard, saved places and profile.
 import { api, ask, busy, card, CATEGORIES, empty, field, h, icon, input, loading, money, page, session, submit, toast } from "./core.js";
 import { passwordProblem, passwordStrength } from "/password.js";
+import { photo } from "./photo.js";
 import { tripCard } from "./trips.js";
 
 export async function home(view, mine) {
@@ -10,16 +11,16 @@ export async function home(view, mine) {
   const net = summary.trips.reduce((n, t) => n + t.balance, 0);
   const first = session.user.split(" ")[0];
   const picks = session.prefs?.interests.length ? session.prefs.interests : ["attraction", "restaurant", "stay"];
-  const stat = (label, value, name, href) => h("a lift stat bg-base-100 border border-base-300 rounded-box", { href },
-    h("div stat-figure text-primary", {}, icon(name, "!w-8 !h-8")), h("div stat-title", {}, label), h("div stat-value text-2xl", {}, value));
+  const stat = (label, value, href) => h("a lift stat bg-base-100 border border-base-300 rounded-box", { href },
+    h("div stat-title", {}, label), h("div stat-value text-2xl", {}, value));
   view.replaceChildren(page(`Hello, ${first}`, "Where to next?",
     h("div grid gap-3 sm:grid-cols-3 stagger", {},
-      stat("Trips", summary.trips.length, "map", "#/trips"),
-      stat("Saved places", summary.saved, "bookmark", "#/saved"),
-      stat(net < 0 ? "You owe" : "You are owed", money(Math.abs(net)), "wallet", "#/trips")),
+      stat("Trips", summary.trips.length, "#/trips"),
+      stat("Saved places", summary.saved, "#/saved"),
+      stat(net < 0 ? "You owe" : "You are owed", money(Math.abs(net)), "#/trips")),
     !session.prefs && h("div alert", {}, icon("sparkles"), h("span", {}, "Answer four quick questions to get picks that suit you."), h("a btn btn-sm btn-primary", { href: "#/preferences" }, "Start")),
     card(h("h2 font-semibold", {}, "Picked for you"), h("div grid gap-2 grid-cols-2 sm:grid-cols-4 stagger", {},
-      [...picks, "petrol", "hospital"].slice(0, 4).map((key) => h("a lift border border-base-300 rounded-box p-4 flex flex-col items-center gap-2 text-center", { href: `#/explore?${key}` }, icon(CATEGORIES[key][1], "!w-8 !h-8 text-primary"), CATEGORIES[key][0])))),
+      [...picks, "petrol", "hospital"].slice(0, 4).map((key) => h("a lift border border-base-300 rounded-box p-4 text-center font-semibold", { href: `#/explore?${key}` }, CATEGORIES[key][0])))),
     h("h2 font-semibold", {}, "Your trips"),
     summary.trips.length
       ? h("div grid gap-3 sm:grid-cols-2 stagger", {}, summary.trips.slice(0, 4).map(tripCard))
@@ -32,8 +33,13 @@ export async function saved(view, mine) {
   if (mine()) return;
   view.replaceChildren(page("Saved places", "Places you want to visit.",
     places.length
-      ? h("div grid gap-3 sm:grid-cols-2 stagger", {}, places.map((p) => h("a lift card card-side bg-base-100 border border-base-300 items-center p-4 gap-3", { href: `#/explore/${p.id}` },
-          icon(CATEGORIES[p.category]?.[1] ?? "map-pin", "!w-8 !h-8 text-primary"), h("div min-w-0", {}, h("div font-semibold break-words", {}, p.name), h("div text-sm opacity-60", {}, CATEGORIES[p.category]?.[0] ?? "Place")))))
+      ? h("div grid gap-3 sm:grid-cols-2 stagger", {}, places.map((p) => {
+          const [picture, credit] = photo(p.id, p.name, "h-24 w-28");
+          return h("div lift bg-base-100 border border-base-300 rounded-box p-3", {},
+            h("a flex items-center gap-3", { href: `#/explore/${p.id}` }, picture,
+              h("span min-w-0", {}, h("span block font-semibold break-words", {}, p.name), h("span block text-sm opacity-60", {}, CATEGORIES[p.category]?.[0] ?? "Place"))),
+            credit);
+        }))
       : card(empty("bookmark", "Nothing saved yet", "Open a place on the map and press Save.", h("a btn btn-primary", { href: "#/explore" }, "Open the map")))));
 }
 

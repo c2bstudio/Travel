@@ -17,6 +17,14 @@ const Query = z.strictObject({
   open_now: flag,
   open_24h: flag,
   veg: flag,
+  closed_now: flag,
+  wheelchair: flag,
+  wifi: flag,
+  outdoor: flag,
+  phone: flag,
+  website: flag,
+  reviewed: flag, // rated 4 or better by Trailmate users
+  sort: z.enum(["recommended", "nearest", "rating"]).default("recommended"),
 });
 
 type Row = { id: string; name: string; lat: number; lng: number; distance: number; tags: Record<string, string>; reviews: number; stars: number };
@@ -47,19 +55,30 @@ export const discover = new Hono<Env>().get("/discover", perIp("discover", 60), 
         AND (NOT $6::boolean OR tags ? 'opening_hours')
         AND (NOT $7::boolean OR tags->>'opening_hours' = '24/7')
         AND (NOT $8::boolean OR tags->>'diet:vegetarian' IN ('yes', 'only') OR 'vegetarian' = ANY (string_to_array(replace(lower(tags->>'cuisine'), ' ', ''), ';')))
-      ORDER BY (r.reviews IS NULL), distance, id LIMIT $9`,
-    [f.lng, f.lat, f.category, f.radius, like, Boolean(f.open_now), Boolean(f.open_24h), Boolean(f.veg),
+        AND (NOT $10::boolean OR tags->>'wheelchair' = 'yes')
+        AND (NOT $11::boolean OR tags->>'internet_access' IN ('yes', 'wlan'))
+        AND (NOT $12::boolean OR tags->>'outdoor_seating' = 'yes')
+        AND (NOT $13::boolean OR tags ?| array['phone', 'contact:phone'])
+        -- the number itself is checked in code, by the same rule that decides what is shown
+        AND (NOT $14::boolean OR tags ?| array['website', 'contact:website'])
+        AND (NOT $15::boolean OR r.stars >= 4 * r.reviews)
+      ORDER BY CASE WHEN $16::boolean THEN false ELSE r.reviews IS NULL END, distance, id LIMIT $9`,
+    [f.lng, f.lat, f.category, f.radius, like, Boolean(f.open_now || f.closed_now), Boolean(f.open_24h), Boolean(f.veg),
       // "open now" is decided in code, so read every candidate with hours before cutting to 500
-      f.open_now ? 20_000 : 500],
+      f.open_now || f.closed_now || f.phone ? 20_000 : 500,
+      Boolean(f.wheelchair), Boolean(f.wifi), Boolean(f.outdoor), Boolean(f.phone), Boolean(f.website), Boolean(f.reviewed), f.sort === "nearest"],
   );
   const now = new Date();
   const items: (Candidate & Row)[] = found.rows
     .map((r) => ({ ...r, distanceM: r.distance, openNow: openAt(r.tags.opening_hours, now) }))
-    .filter((r) => !f.open_now || r.openNow === true)
+    .filter((r) => (!f.open_now || r.openNow === true) && (!f.closed_now || r.openNow === false) && (!f.phone || phone(r.tags) !== null))
     .slice(0, 500);
   // reviewed places are ordered by their standing; everything else keeps the ranking by distance and opening
-  const places = rank(items, f.category)
-    .sort((a, b) => standing(b) - standing(a))
+  // "rating" is the same standing that orders reviewed places, so one 5-star review does not beat a hundred 4-star ones
+  const ordered = f.sort === "nearest"
+    ? items.sort((a, b) => a.distance - b.distance)
+    : rank(items, f.category).sort((a, b) => standing(b) - standing(a) || (f.sort === "rating" ? b.reviews - a.reviews : 0));
+  const places = ordered
     .slice(f.offset, f.offset + f.limit)
     .map((p) => ({
       id: p.id,

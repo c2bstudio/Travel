@@ -48,8 +48,10 @@ Wide screens have a side menu; phones have a bottom bar.
 | Use a passkey answer twice, or after removing the passkey | Refused | API test |
 | Download my data | One file with your own records, no password data | API test, browser |
 | Three people report a review | It is hidden and no longer counted | API test |
-| Phone: add a bill with no connection | Listed as waiting, sent once when online | **Not tested on a device** |
-| Phone: save a map area, then go offline | Map, search and Emergency list still work | **Not tested on a device** |
+| Phone: close and reopen with no connection | Saved trips are shown | Android emulator |
+| Phone: add a bill with no connection | Listed as waiting, sent once when online | Android emulator |
+| Phone: save a map area, then go offline | Map and Emergency list still work after restarting | Android emulator |
+| Phone: search saved places, call button, remove an area | Matches listed; dialler opens; area and places removed | **Not tested** |
 
 ## Design
 

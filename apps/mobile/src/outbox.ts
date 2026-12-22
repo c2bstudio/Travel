@@ -43,6 +43,26 @@ export const sent = (item: Queued) => change((s) => void (s.queue = s.queue.filt
 export const claim = (user: string) => change((s) => {
   if (s.user !== user) Object.assign(s, empty(), { user });
 });
+// Saved places are public map data and belong to the saved map areas, so signing out leaves them.
+const placesFile = () => new File(Paths.document, "places.json");
+export async function savedPlaces<T>(): Promise<T[]> {
+  try {
+    if (placesFile().exists) return JSON.parse(await placesFile().text()) as T[];
+    return ((await recall<T[]>("saved-places")) ?? []); // where an earlier build kept them
+  } catch {
+    return []; // a damaged copy is downloaded again with the next saved area
+  }
+}
+/** Written beside, then moved into place, so a stopped app leaves the old list rather than half a new one. */
+export async function keepPlaces(places: unknown[]) {
+  const next = new File(Paths.document, "places.tmp");
+  await next.write(JSON.stringify(places));
+  await next.move(placesFile(), { overwrite: true });
+}
+export const dropPlaces = () => {
+  if (placesFile().exists) placesFile().delete();
+};
+
 /** Deletes rather than rewrites, so it also clears a file that can no longer be read. */
 export async function forget() {
   await chain;

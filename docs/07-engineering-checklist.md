@@ -79,5 +79,6 @@ The project `CLAUDE.md` restates the user's global rules (endpoint order, cookie
 - Database changes go in `db/migrations` as files that are safe to run again; `schema.sql` alone never reaches an existing database.
 - A custom daisyUI theme needs `--border`, `--size-field` and `--size-selector`, or fields have no border. Look at a screenshot of a form after theme changes.
 - Windows refuses paths over 260 characters: the Android build needs the `short-native-paths` plugin. Keep it.
+- Offline paths must be tried by restarting the app with no connection straight after signing in, and after signing out and in. Both found data that was never stored or was wiped.
 - `npm run dev` does not apply migrations: after adding one, run `npm run db:up` before testing in the browser (tests build their own database, so they pass either way).
 - A free outside service can be overloaded or move its files to a new host: keep a second source, do not cache failures, and try the real call once before trusting a mocked test.

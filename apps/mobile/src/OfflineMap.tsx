@@ -4,7 +4,7 @@ import { Camera, Map, Marker, OfflineManager, type MapRef } from "@maplibre/mapl
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Linking, ScrollView, Text, View } from "react-native";
 import { api, cached } from "./api";
-import { recall, remember } from "./outbox";
+import { dropPlaces, keepPlaces, savedPlaces } from "./outbox";
 import { Button, colors, Field, s, useAction } from "./ui";
 
 const STYLE = "https://tiles.openfreemap.org/styles/liberty";
@@ -17,7 +17,6 @@ type Saved = { id: string; name: string; kind: string; lat: number; lng: number;
 // what is worth having with no signal. The first four are the Emergency list.
 const KINDS = ["hospital", "pharmacy", "petrol", "atm", "attraction", "restaurant", "stay", "viewpoint"];
 const URGENT = KINDS.slice(0, 4);
-const PLACES = "saved-places";
 
 /** Kilometres, near enough for sorting what is around you. */
 const km = (a: { lat: number; lng: number }, [lng, lat]: [number, number]) => Math.hypot(a.lat - lat, (a.lng - lng) * Math.cos((lat * Math.PI) / 180)) * 111.2;
@@ -43,7 +42,7 @@ export function OfflineMap({ tripId }: { tripId?: string }) {
   useEffect(() => {
     run(async () => {
       await list();
-      setPlaces((await recall<Saved[]>(PLACES)) ?? []);
+      setPlaces(await savedPlaces<Saved>());
       try {
         setStops(tripId ? (await cached<{ items: Stop[] }>(`/trips/${tripId}`)).data.items : []);
       } catch (e) {
@@ -66,7 +65,7 @@ export function OfflineMap({ tripId }: { tripId?: string }) {
       const got = await api<{ places: Omit<Saved, "kind">[] }>(`/discover?lat=${middle[1]}&lng=${middle[0]}&radius=${radius}&category=${kind}&sort=nearest&limit=50`);
       for (const p of got.places) found.set(p.id, { id: p.id, name: p.name, kind, lat: p.lat, lng: p.lng, phone: p.phone, hours: p.hours });
     }
-    await remember(PLACES, [...found.values()]);
+    await keepPlaces([...found.values()]);
     setPlaces([...found.values()]);
     await OfflineManager.createPack(
       { mapStyle: STYLE, bounds, minZoom: 10, maxZoom: 14, metadata: { name: `Area saved ${new Date().toLocaleString("en-IN")}` } },
@@ -82,7 +81,11 @@ export function OfflineMap({ tripId }: { tripId?: string }) {
   const remove = (area: Area) =>
     Alert.alert("Remove this area?", area.name, [
       { text: "Keep", style: "cancel" },
-      { text: "Remove", style: "destructive", onPress: () => run(async () => { await OfflineManager.deletePack(area.id); await list(); }) },
+      { text: "Remove", style: "destructive", onPress: () => run(async () => {
+        await OfflineManager.deletePack(area.id);
+        if (areas.length === 1) { dropPlaces(); setPlaces([]); } // the last area takes its places with it
+        await list();
+      }) },
     ]);
 
   const first = stops?.[0];

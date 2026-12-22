@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Alert, BackHandler, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { api, ApiError, cached, clearSession, hasSession } from "./src/api";
-import { claim, forget, waiting } from "./src/outbox";
+import { claim, forget, remember, waiting } from "./src/outbox";
 import { Places } from "./src/Places";
 import { SignIn } from "./src/SignIn";
 import { Trip } from "./src/Trip";
@@ -78,7 +78,11 @@ export default function App() {
             {error ? <Button title="Try again" onPress={restore} /> : null}
           </View>
         ) : me === null ? (
-          <SignIn onDone={(name, email) => void claim(email).finally(() => setMe(name))} />
+          <SignIn onDone={(name, userId) => void claim(userId)
+      // kept now, so the app also opens offline if it is closed before it has ever asked again
+      .then(() => remember("/auth/me", { name }))
+      .catch(() => {}) // no room for a copy is no reason to block signing in
+      .finally(() => setMe(name))} />
         ) : (
           <>
             <View style={[s.row, { paddingHorizontal: 16, paddingTop: 8 }]}>

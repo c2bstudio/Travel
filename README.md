@@ -70,8 +70,39 @@ adb reverse tcp:8081 tcp:8081
 npm run android -w @trailmate/mobile
 ```
 
-The command installs Expo Go (Expo's test app) if the phone does not have it.
+The command installs Expo Go (Expo's test app) if the phone does not have it. The Map tab does not work inside Expo Go; it needs the real app.
 
-Not built yet: offline maps, Google ratings, passkeys or Google sign-in, email delivery and hosting.
+### The real app, with offline maps
+
+Needs the Android SDK, Java 17 or 21 and `ANDROID_HOME` set. It builds a debug app with the code packed inside, installs it and leaves the dev server out.
+
+```powershell
+cd apps/mobile
+```
+```powershell
+npx expo prebuild -p android
+```
+```powershell
+New-Item -ItemType Directory -Force android/app/src/main/assets
+```
+```powershell
+npx expo export:embed --platform android --dev false --entry-file index.ts --bundle-output android/app/src/main/assets/index.android.bundle --assets-dest android/app/src/main/res
+```
+```powershell
+cd android
+```
+```powershell
+./gradlew.bat assembleDebug
+```
+```powershell
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+```powershell
+adb reverse tcp:8787 tcp:8787
+```
+
+Keep `npm run dev` running for sign-in and syncing. If the build stops with a download timeout, set `$env:GRADLE_OPTS = "-Djava.net.preferIPv4Stack=true"` and run it again. The first build takes 15 minutes or more.
+
+Not built yet: Google ratings and sign-in, email delivery and hosting.
 
 Tests that need Docker: `npm run test:api` and `npm run test:db`.

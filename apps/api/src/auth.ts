@@ -13,6 +13,9 @@ const PARAMS = { memory: 19456, passes: 2, parallelism: 1, tagLength: 32 }; // O
 const SESSION_DAYS = 7;
 const IDLE = "24 hours";
 export const COOKIE = "__Host-sid";
+const PASSWORD_PROOF = `INSERT INTO sessions (id_hash, user_id, expires_at)
+     SELECT $1::bytea, user_id, now() + make_interval(days => $3) FROM user_credentials
+      WHERE user_id = $2 AND password_hash = $4 FOR SHARE`;
 
 export const sha256 = (s: string) => createHash("sha256").update(s).digest();
 
@@ -38,20 +41,16 @@ const bearer = (c: Context<Env>) => /^Bearer +([\w-]{20,100})$/i.exec(c.req.head
 export const sessionToken = (c: Context<Env>) => (c.req.header("authorization") ? bearer(c) : getCookie(c, COOKIE));
 
 /** Starts a session and returns what to add to the response body: the token for mobile, nothing for browsers. */
-async function startSession(c: Context<Env>, userId: string, checkedHash: string): Promise<{ token?: string }> {
+/** `insert` writes the session only while what was just checked (password or passkey) still stands. */
+export async function startSession(c: Context<Env>, userId: string, insert: string, proof: string, refused: Problem): Promise<{ token?: string }> {
   const old = sessionToken(c);
   if (old) await pool.query("DELETE FROM sessions WHERE id_hash = $1", [sha256(old)]);
   await pool.query("DELETE FROM sessions WHERE user_id = $1 AND expires_at < now()", [userId]);
   const token = randomBytes(32).toString("base64url");
-  // Only while the password that was checked is still the current one. The row lock makes a reset running at the
-  // same moment either finish first (no session) or wait and then delete this session.
-  const made = await pool.query(
-    `INSERT INTO sessions (id_hash, user_id, expires_at)
-     SELECT $1::bytea, user_id, now() + make_interval(days => $3) FROM user_credentials
-      WHERE user_id = $2 AND password_hash = $4 FOR SHARE`,
-    [sha256(token), userId, SESSION_DAYS, checkedHash],
-  );
-  if (!made.rowCount) throw new Problem(401, "Email or password is incorrect");
+  // The row lock makes a reset or removal running at the same moment either finish first (no session)
+  // or wait and then delete this session.
+  const made = await pool.query(insert, [sha256(token), userId, SESSION_DAYS, proof]);
+  if (!made.rowCount) throw refused;
   if (wantsToken(c)) return { token };
   setCookie(c, COOKIE, token, { httpOnly: true, secure: true, sameSite: "Lax", path: "/", maxAge: SESSION_DAYS * 86400 });
   return {};
@@ -157,7 +156,7 @@ export const auth = new Hono<Env>()
     const used = await pool.query("DELETE FROM email_tokens WHERE user_id = $1 AND id_hash = $2", [user.id, sha256(input.token)]);
     if (!used.rowCount) throw new Problem(401, "That code or password is incorrect");
     await pool.query("UPDATE users SET verified_at = now() WHERE id = $1", [user.id]);
-    return c.json({ name: user.name, id: user.id, ...(await startSession(c, user.id, user.password_hash)) });
+    return c.json({ name: user.name, id: user.id, ...(await startSession(c, user.id, PASSWORD_PROOF, user.password_hash, new Problem(401, "Email or password is incorrect"))) });
   })
   .post("/login", perIp("login", 10), async (c) => {
     const input = await body(c, Login);
@@ -165,7 +164,7 @@ export const auth = new Hono<Env>()
     const user = await account(input.email);
     const ok = await verifyPassword(input.password, user?.password_hash ?? (await DUMMY));
     if (!user || !ok || !user.verified) throw new Problem(401, "Email or password is incorrect");
-    return c.json({ name: user.name, id: user.id, ...(await startSession(c, user.id, user.password_hash)) });
+    return c.json({ name: user.name, id: user.id, ...(await startSession(c, user.id, PASSWORD_PROOF, user.password_hash, new Problem(401, "Email or password is incorrect"))) });
   })
   // Same answer and same single query whether or not the account exists.
   .post("/forgot", perIp("forgot", 5), async (c) => {
@@ -201,6 +200,7 @@ export const auth = new Hono<Env>()
       if (!used.rowCount) throw expired();
       await db.query("UPDATE user_credentials SET password_hash = $2 WHERE user_id = $1", [user.id, hash]);
       await db.query("DELETE FROM sessions WHERE user_id = $1", [user.id]); // signs out every device
+      await db.query("DELETE FROM passkeys WHERE user_id = $1", [user.id]); // whoever took the account may have added one
       await db.query("COMMIT");
     } catch (e) {
       await db.query("ROLLBACK").catch(() => {});

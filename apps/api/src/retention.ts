@@ -3,6 +3,7 @@ import { pool } from "./db";
 
 export async function purge() {
   const sessions = await pool.query("DELETE FROM sessions WHERE expires_at < now()");
+  await pool.query("DELETE FROM webauthn_challenges WHERE expires_at < now()");
   const links = await pool.query("DELETE FROM email_tokens WHERE expires_at < now()");
   // sign-ups never confirmed: the address may not even belong to whoever typed it
   const accounts = await pool.query("DELETE FROM users WHERE verified_at IS NULL AND created_at < now() - interval '7 days'");

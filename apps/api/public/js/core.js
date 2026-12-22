@@ -120,3 +120,16 @@ export const empty = (iconName, title, text, action) =>
   h("div flex flex-col items-center text-center gap-2 p-8", {}, icon(iconName, "!w-10 !h-10 text-primary"), h("p font-semibold", {}, title), h("p text-sm opacity-70", {}, text), action);
 export const page = (title, sub, ...children) =>
   h("div view mx-auto max-w-5xl p-4 lg:p-8 flex flex-col gap-5", {}, h("div", {}, h("h1 text-2xl font-bold", {}, title), sub && h("p opacity-70", {}, sub)), ...children);
+
+/** True where the browser can turn the server's passkey options into a real request. */
+export const passkeysWork = () => Boolean(window.PublicKeyCredential?.parseRequestOptionsFromJSON);
+
+/** Shows the device's own passkey prompt. `kind` is "create" or "get". */
+export async function passkeyPrompt(kind, options) {
+  const publicKey = kind === "create" ? PublicKeyCredential.parseCreationOptionsFromJSON(options) : PublicKeyCredential.parseRequestOptionsFromJSON(options);
+  try {
+    return (await navigator.credentials[kind]({ publicKey })).toJSON();
+  } catch (e) {
+    throw new Error(e.name === "InvalidStateError" ? "This device already has a passkey for this account" : "The passkey prompt was closed. Nothing changed", { cause: e });
+  }
+}

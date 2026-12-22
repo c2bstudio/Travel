@@ -10,10 +10,19 @@ import { Trip } from "./src/Trip";
 import { TripList } from "./src/Trips";
 import { Button, colors, s } from "./src/ui";
 
+// Expo Go has no native map: load it only where the build includes it.
+let OfflineMap: typeof import("./src/OfflineMap").OfflineMap | undefined;
+try {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- an import would crash Expo Go at start
+  OfflineMap = (require("./src/OfflineMap") as typeof import("./src/OfflineMap")).OfflineMap;
+} catch {
+  OfflineMap = undefined;
+}
+
 export default function App() {
   const [me, setMe] = useState<string | null>();
   const [error, setError] = useState("");
-  const [tab, setTab] = useState<"trips" | "places">("trips");
+  const [tab, setTab] = useState<"trips" | "places" | "map">("trips");
   const [tripId, setTripId] = useState<string>();
   const [open, setOpen] = useState(false);
 
@@ -34,7 +43,7 @@ export default function App() {
 
   useEffect(() => {
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (tab === "places") { setTab("trips"); return true; }
+      if (tab !== "trips") { setTab("trips"); return true; }
       if (open) { setOpen(false); return true; }
       return false;
     });
@@ -75,10 +84,13 @@ export default function App() {
             <View style={[s.row, { paddingHorizontal: 16, paddingTop: 8 }]}>
               <Button title="Trips" selected={tab === "trips"} onPress={() => setTab("trips")} />
               <Button title="Places" selected={tab === "places"} onPress={() => setTab("places")} />
+              <Button title="Map" selected={tab === "map"} onPress={() => setTab("map")} />
               <View style={{ flex: 1 }} />
               <Button title="Sign out" onPress={signOut} />
             </View>
-            {tab === "places" ? (
+            {tab === "map" ? (
+              OfflineMap ? <OfflineMap tripId={tripId} /> : <View style={s.page}><Text style={s.text}>The map needs the installed Trailmate app. It does not work inside Expo Go.</Text></View>
+            ) : tab === "places" ? (
               <Places tripId={tripId} />
             ) : open && tripId ? (
               <Trip key={tripId} id={tripId} onBack={() => setOpen(false)} />

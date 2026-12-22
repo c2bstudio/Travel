@@ -5,6 +5,7 @@ import { bodyLimit } from "hono/body-limit";
 import { secureHeaders } from "hono/secure-headers";
 import { account } from "./account";
 import { auth } from "./auth";
+import { passkeyLogin, passkeys } from "./passkeys";
 import { pool } from "./db";
 import { discover } from "./discover";
 import { problem, Problem, type Env } from "./http";
@@ -65,6 +66,8 @@ app.get("/healthz", async (c) => {
 });
 
 app.route("/v1/auth", auth);
+app.route("/v1/auth/passkey", passkeyLogin);
+app.route("/v1/account/passkeys", passkeys);
 app.route("/v1/account", account);
 app.route("/v1", discover);
 app.route("/v1", places);

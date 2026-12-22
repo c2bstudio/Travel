@@ -1,4 +1,4 @@
-import { api, h, icon, session, toast, busy, field, input } from "./core.js";
+import { api, h, icon, session, toast, busy, field, input, passkeyPrompt, passkeysWork } from "./core.js";
 import { passwordProblem, passwordStrength } from "/password.js";
 
 const MODES = {
@@ -133,11 +133,17 @@ export function authScreen(view, mode, onSignedIn) {
     agreement,
     h("button btn btn-primary", { type: "submit" }, m.button));
 
+  const passkey = mode === "signin" && passkeysWork() && h("button btn btn-outline", { type: "button", onclick: (e) => busy(e.currentTarget, async () => {
+    const response = await passkeyPrompt("get", await api("/auth/passkey/options", "POST", {}));
+    await onSignedIn((await api("/auth/passkey", "POST", { response })).name);
+  }) }, icon("key-round"), "Sign in with a passkey");
+
   view.replaceChildren(shell(
     h("a flex items-center gap-2 font-bold text-primary", { href: "#/welcome" }, icon("compass"), "Trailmate"),
     h("h1 text-2xl font-bold", {}, m.title),
     m.intro && h("p opacity-70", {}, m.intro),
     form,
+    passkey,
     h("div flex flex-wrap gap-4", {}, m.links.map((l) => h("a link link-primary text-sm", { href: `#/${l}` }, LINKS[l]))),
     h("a link text-sm opacity-60", { href: "#/explore" }, "Explore the map without an account"),
   ));

@@ -30,6 +30,10 @@
   --radius-selector: 0.25rem;
   --radius-field: 0.375rem;
   --radius-box: 0.625rem;
+  /* without these, fields and buttons are drawn with no border at all */
+  --border: 1px;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
   --depth: 1;
 }
 

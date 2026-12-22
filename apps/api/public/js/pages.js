@@ -1,5 +1,5 @@
 // Home dashboard, saved places and profile.
-import { api, ask, busy, card, CATEGORIES, empty, field, h, icon, input, loading, money, page, session, submit, toast } from "./core.js";
+import { api, ask, busy, card, CATEGORIES, empty, field, h, icon, input, loading, money, page, passkeyPrompt, passkeysWork, session, submit, toast } from "./core.js";
 import { passwordProblem, passwordStrength } from "/password.js";
 import { photo } from "./photo.js";
 import { tripCard } from "./trips.js";
@@ -43,6 +43,35 @@ export async function saved(view, mine) {
       : card(empty("bookmark", "Nothing saved yet", "Open a place on the map and press Save.", h("a btn btn-primary", { href: "#/explore" }, "Open the map")))));
 }
 
+function passkeyCard() {
+  const list = h("div flex flex-col gap-2", {}, loading());
+  const draw = async () => {
+    const { passkeys } = await api("/account/passkeys");
+    list.replaceChildren(...(passkeys.length ? passkeys.map((k) => h("div flex items-center gap-2", {},
+      h("span grow break-words", {}, k.name, h("small block opacity-60", {}, k.last_used_at ? `Last used ${new Date(k.last_used_at).toLocaleDateString("en-IN")}` : "Not used yet")),
+      h("button btn btn-ghost btn-sm text-error", { type: "button", "aria-label": `Remove passkey ${k.name}`, onclick: async (e) => {
+        const control = e.currentTarget;
+        if (await ask(`Remove ${k.name}?`, "That device can no longer sign in with it.", "Remove")) busy(control, async () => { await api(`/account/passkeys/${encodeURIComponent(k.id)}`, "DELETE"); await draw(); });
+      } }, "Remove"))) : [h("p text-sm opacity-60", {}, "No passkeys yet.")]));
+  };
+  draw().catch((e) => list.replaceChildren(h("p text-error text-sm", {}, e.message)));
+  return card(h("h2 font-semibold", {}, "Passkeys"),
+    h("p text-sm opacity-70", {}, "Sign in with your fingerprint, face or screen lock instead of typing a password."),
+    list,
+    passkeysWork()
+      ? h("form flex flex-col gap-2", { onsubmit: submit(async (v, form) => {
+          const options = await api("/account/passkeys/options", "POST", { password: v.password });
+          await api("/account/passkeys", "POST", { name: v.name, response: await passkeyPrompt("create", options) });
+          form.reset();
+          toast("Passkey added", "ok");
+          await draw();
+        }) },
+          field("Name for this device", input({ name: "name", maxLength: 40, required: true })),
+          field("Your password", input({ name: "password", type: "password", maxLength: 200, autocomplete: "current-password", required: true })),
+          h("button btn btn-outline", { type: "submit" }, "Add a passkey"))
+      : h("p text-sm", {}, "This browser cannot create passkeys."));
+}
+
 export function profile(view, signOut) {
   const level = h("small", { "aria-live": "polite" });
   const gone = (message) => { signOut(); toast(message, "ok"); };
@@ -62,6 +91,7 @@ export function profile(view, signOut) {
       field("New password", input({ name: "password", type: "password", maxLength: 200, autocomplete: "new-password", required: true, oninput: (e) => { const s = passwordStrength(e.target.value, "", session.user); level.textContent = s ? `Strength: ${s}` : ""; } })),
       level,
       h("button btn btn-primary", { type: "submit" }, "Change password"))),
+    passkeyCard(),
     card(h("h2 font-semibold", {}, "Sessions"),
       h("button btn btn-outline", { type: "button", onclick: (e) => busy(e.currentTarget, async () => { await api("/auth/logout", "POST", {}); gone("Signed out"); }) }, icon("log-out"), "Sign out"),
       h("button btn btn-ghost", { type: "button", onclick: async (e) => {

@@ -1,5 +1,5 @@
 import { passwordProblem, passwordStrength } from "../public/password.js";
-import { randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
 import { pool } from "../src/db";
@@ -31,6 +31,37 @@ async function user(name: string) {
   expect(res.status).toBe(200);
   return { cookie: res.cookie, email, headers: res.headers };
 }
+
+/** Stands in for a phone's fingerprint reader: the same bytes a real one sends, signed with a real key. */
+function fakeDevice() {
+  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const id = randomBytes(32);
+  const hash = (data: Buffer | string) => createHash("sha256").update(data).digest();
+  const url = (data: Buffer) => data.toString("base64url");
+  const client = (type: string, challenge: string) => Buffer.from(JSON.stringify({ type, challenge, origin: ORIGIN }));
+  const head = (flags: number, count: number) => Buffer.concat([hash("localhost"), Buffer.from([flags, 0, 0, 0, count])]);
+  const base = { id: url(id), rawId: url(id), type: "public-key", clientExtensionResults: {} };
+  return {
+    id: url(id),
+    create(challenge: string) {
+      const jwk = publicKey.export({ format: "jwk" });
+      const x = Buffer.from(jwk.x!, "base64url");
+      const y = Buffer.from(jwk.y!, "base64url");
+      const key = Buffer.concat([Buffer.from("a5010203262001215820", "hex"), x, Buffer.from("225820", "hex"), y]);
+      const data = Buffer.concat([head(0x45, 0), Buffer.alloc(16), Buffer.from([0, id.length]), id, key]);
+      const attestation = Buffer.concat([Buffer.from("a363666d74646e6f6e656761747453746d74a068617574684461746158", "hex"), Buffer.from([data.length]), data]);
+      return { ...base, response: { clientDataJSON: url(client("webauthn.create", challenge)), attestationObject: url(attestation) } };
+    },
+    get(challenge: string, count = 1) {
+      const clientData = client("webauthn.get", challenge);
+      const data = head(0x05, count);
+      const signature = sign("sha256", Buffer.concat([data, hash(clientData)]), privateKey);
+      return { ...base, response: { clientDataJSON: url(clientData), authenticatorData: url(data), signature: url(signature) } };
+    },
+  };
+}
+
+const cookies = (res: { headers: Headers }, name: string) => res.headers.getSetCookie().map((c) => c.split(";")[0]!).find((c) => c.startsWith(`${name}=`) && !c.endsWith("="));
 
 afterAll(() => pool.end());
 beforeEach(() => resetLimits());
@@ -450,7 +481,7 @@ describe("api", () => {
   });
 
   it("asks for a sign-in on every route that is not deliberately public", async () => {
-    const open = ["/healthz", "/v1/discover", "/v1/search", "/v1/suggest", "/v1/places/", "/v1/auth/signup", "/v1/auth/verify", "/v1/auth/login", "/v1/auth/forgot", "/v1/auth/reset"];
+    const open = ["/healthz", "/v1/discover", "/v1/search", "/v1/suggest", "/v1/places/", "/v1/auth/signup", "/v1/auth/verify", "/v1/auth/login", "/v1/auth/forgot", "/v1/auth/reset", "/v1/auth/passkey"];
     const guarded = app.routes.filter((r) => r.method !== "ALL" && r.path.startsWith("/v1/") && !open.some((o) => r.path.startsWith(o)));
     expect(guarded.length).toBeGreaterThan(20);
     for (const route of guarded) {
@@ -490,6 +521,33 @@ describe("api", () => {
     await pool.query("INSERT INTO users (email, name, created_at) VALUES ($1, 'Old', now() - interval '8 days')", [`${randomUUID()}@example.com`]);
     expect((await purge()).accounts).toBeGreaterThan(0);
     expect((await send(author.cookie, "GET", "/auth/me")).status).toBe(200);
+  });
+
+  it("signs in with a passkey, once per challenge, and only while the passkey exists", async () => {
+    const me = await user("Key");
+    const device = fakeDevice();
+    expect((await call("/account/passkeys/options", me.cookie, "POST", { password: "not my password" })).status).toBe(403);
+    const made = await call("/account/passkeys/options", me.cookie, "POST", { password: PASSWORD });
+    const added = await call("/account/passkeys", `${me.cookie}; ${cookies(made, "__Host-wa")}`, "POST", { name: "Phone", response: device.create(made.json.challenge) });
+    expect(added.status).toBe(201);
+
+    const ask = async () => {
+      const res = await call("/auth/passkey/options", "", "POST", {});
+      return { cookie: cookies(res, "__Host-wa")!, challenge: res.json.challenge as string };
+    };
+    const first = await ask();
+    const answer = { response: device.get(first.challenge) };
+    const signedIn = await call("/auth/passkey", first.cookie, "POST", answer);
+    expect([signedIn.status, signedIn.json.name]).toEqual([200, "Key"]);
+    expect((await call("/auth/me", cookies(signedIn, "__Host-sid")!)).status).toBe(200);
+    expect((await call("/auth/passkey", first.cookie, "POST", answer)).status).toBe(401); // the challenge is spent
+
+    const second = await ask();
+    expect((await call("/auth/passkey", second.cookie, "POST", { response: fakeDevice().get(second.challenge) })).status).toBe(401);
+
+    expect((await call(`/account/passkeys/${device.id}`, me.cookie, "DELETE")).status).toBe(204);
+    const third = await ask();
+    expect((await call("/auth/passkey", third.cookie, "POST", { response: device.get(third.challenge, 2) })).status).toBe(401);
   });
 
   it("returns 404 to outsiders on every trip route", async () => {

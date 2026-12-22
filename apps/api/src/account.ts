@@ -9,7 +9,7 @@ import { body, limit, Problem, type Env } from "./http";
 const secret = z.string().min(1).max(200);
 
 /** The signed-in person's row, after checking the password they typed again. */
-async function confirm(userId: string, password: string) {
+export async function confirm(userId: string, password: string) {
   limit(`reauth:${userId}`, 5, 5 * 60_000);
   const found = await pool.query<{ email: string; name: string; password_hash: string }>(
     "SELECT u.email, u.name, p.password_hash FROM users u JOIN user_credentials p ON p.user_id = u.id WHERE u.id = $1",
@@ -57,6 +57,7 @@ export const account = new Hono<Env>()
       reviews: await rows("SELECT p.name AS place, r.rating, r.body, r.created_at FROM reviews r JOIN places p ON p.id = r.place_id WHERE r.user_id = $1"),
       reports: await rows("SELECT review_id, reason, created_at FROM review_reports WHERE user_id = $1"),
       trips: await rows("SELECT t.name, m.role, m.display_name, m.upi_id, m.joined_at FROM trip_members m JOIN trips t ON t.id = m.trip_id WHERE m.user_id = $1"),
+      passkeys: await rows("SELECT name, created_at, last_used_at FROM passkeys WHERE user_id = $1"),
       plans: await rows("SELECT t.name AS trip, p.name AS place, i.day_index + 1 AS day, i.visit_time, i.note FROM trip_items i JOIN trip_members m ON m.trip_id = i.trip_id AND m.user_id = $1 JOIN trips t ON t.id = i.trip_id JOIN places p ON p.id = i.place_id"),
       expensesPaid: await rows("SELECT t.name AS trip, e.title, e.base_amount_minor, e.created_at FROM expenses e JOIN trip_members m ON m.id = e.paid_by JOIN trips t ON t.id = e.trip_id WHERE m.user_id = $1"),
       expenseShares: await rows("SELECT t.name AS trip, e.title, s.base_share_minor FROM expense_splits s JOIN trip_members m ON m.id = s.member_id JOIN expenses e ON e.id = s.expense_id JOIN trips t ON t.id = e.trip_id WHERE m.user_id = $1"),

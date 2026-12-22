@@ -8,10 +8,12 @@
     "dev": "tsx --env-file=../../.env src/server.ts",
     "import:osm": "tsx --env-file=../../.env src/import-osm.ts",
     "typecheck": "tsc --noEmit",
-    "test:api": "vitest run"
+    "test:api": "vitest run",
+    "load": "tsx --env-file=../../.env scripts/load.ts"
   },
   "dependencies": {
     "@hono/node-server": "2.1.13",
+    "@simplewebauthn/server": "14.2.1",
     "hono": "5.0.5",
     "lucide-static": "1.95.0",
     "maplibre-gl": "6.23.1",

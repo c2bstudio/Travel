@@ -16,6 +16,8 @@ MVP scope: web + Android only (iOS deferred). Free-tier MVP costs about $37 in y
 | [docs/04-implementation-plan.md](docs/04-implementation-plan.md) | Step-by-step 22-week plan with exit gates |
 | [docs/05-hosting-and-costs.md](docs/05-hosting-and-costs.md) | Hosting choices, monthly cost by scale, Google API cost levers |
 | [docs/06-tier2-checklist.md](docs/06-tier2-checklist.md) | Pre-build system design checklist (Tier 2) |
+| [docs/13-runbook.md](docs/13-runbook.md) | Backup, restore, rollback, alerts, breach plan |
+| [docs/14-phase-status.md](docs/14-phase-status.md) | What each phase has now and what is waiting |
 
 ## Diagrams (open in a browser)
 

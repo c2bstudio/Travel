@@ -39,6 +39,18 @@ Wide screens have a side menu; phones have a bottom bar.
 | Place with a linked picture | That picture, with author and licence | Browser |
 | Place without one | A photo taken within 500 m, marked "Nearby", or "No photo yet" | API test, browser |
 
+## Accounts, privacy and the phone app
+
+| Scenario | Expected | Checked by |
+|---|---|---|
+| Create an account without ticking the terms box | Asked to tick it; the server also refuses | API test, browser |
+| Add a passkey, sign out, sign in with it | Signed in with no password | API test, browser with a virtual device |
+| Use a passkey answer twice, or after removing the passkey | Refused | API test |
+| Download my data | One file with your own records, no password data | API test, browser |
+| Three people report a review | It is hidden and no longer counted | API test |
+| Phone: add a bill with no connection | Listed as waiting, sent once when online | **Not tested on a device** |
+| Phone: save a map area, then go offline | Map, search and Emergency list still work | **Not tested on a device** |
+
 ## Design
 
 daisyUI on Tailwind with a small-corner theme, Lucide icons, no emoji. The stylesheet is built from `apps/api/web/app.css` when the server starts (`npm run build:css -w @trailmate/api`).
@@ -50,7 +62,7 @@ daisyUI on Tailwind with a small-corner theme, Lucide icons, no emoji. The style
 | Google ratings, reviews and photos | A billed Google Maps key; Trailmate shows its own reviews instead |
 | Photos | From Wikimedia Commons, which has few pictures of individual businesses. The browser loads them from Wikimedia. Store lookups in the database before real traffic |
 | Listings outside Goa | Import that region (`npm run import:osm -- south,west,north,east`) |
-| Moderating or reporting reviews | Not built; needed before public launch |
+| Moderating reviews | Three reports hide a review. No screen yet to check or restore a hidden one |
 | Location search | Uses the free Nominatim service: the search words are sent to OpenStreetMap, at most one request a second. Replace it before real traffic |
 | Detailed map | Served by OpenFreeMap, a free public service without a guarantee |
-| Phone app | Still the earlier design |
+| Phone app | Earlier layout in the new colours, plus a Map tab |

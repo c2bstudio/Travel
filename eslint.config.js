@@ -19,9 +19,11 @@ export default tseslint.config(
       ],
     },
   },
+  // Expo loads build plugins with require()
+  { files: ["apps/mobile/plugins/*.js"], languageOptions: { sourceType: "commonjs", globals: { require: "readonly", module: "readonly" } }, rules: { "@typescript-eslint/no-require-imports": "off" } },
   { files: ["scripts/**/*.mjs"], languageOptions: { globals: { process: "readonly", console: "readonly", URL: "readonly" } } },
   {
     files: ["apps/api/public/**/*.js"],
-    languageOptions: { globals: Object.fromEntries(["document", "fetch", "crypto", "confirm", "Intl", "URLSearchParams", "AbortSignal", "FormData", "location", "history", "navigator", "setTimeout", "clearTimeout", "IntersectionObserver", "addEventListener", "localStorage", "URL", "innerWidth"].map((n) => [n, "readonly"])) },
+    languageOptions: { globals: Object.fromEntries(["document", "fetch", "crypto", "confirm", "Intl", "URLSearchParams", "AbortSignal", "FormData", "location", "history", "navigator", "setTimeout", "clearTimeout", "IntersectionObserver", "addEventListener", "localStorage", "URL", "innerWidth", "window", "PublicKeyCredential"].map((n) => [n, "readonly"])) },
   },
 );

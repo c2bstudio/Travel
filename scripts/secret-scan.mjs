@@ -25,7 +25,7 @@ const scan = (label, text) => {
   }
 };
 
-for (const f of git("ls-files", "-z").split("\0").filter((f) => f && !SKIP.test(f))) {
+for (const f of git("ls-files", "-z", "--cached", "--others", "--exclude-standard") /* new files too */.split("\0").filter((f) => f && !SKIP.test(f))) {
   let text;
   try { text = readFileSync(f, "utf8"); } catch (e) {
     if (e.code === "ENOENT") continue; // deleted in the working tree

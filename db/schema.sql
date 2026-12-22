@@ -32,6 +32,7 @@ CREATE TABLE users (
   name           text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 80),
   home_currency  char(3) NOT NULL DEFAULT 'INR',
   created_at     timestamptz NOT NULL DEFAULT now(),
+  verified_at    timestamptz,                      -- NULL until the email link is used; no sign-in before that
   deleted_at     timestamptz                       -- soft delete; purge job hard-deletes after 30 days
 );
 -- Purge job order (so the user can really be erased and other members' balances stay correct):
@@ -39,6 +40,24 @@ CREATE TABLE users (
 --   2. clear trip_members.upi_id for the user (user_id then becomes NULL by ON DELETE SET NULL,
 --      display_name stays so the ledger still reads correctly)
 --   3. DELETE FROM users (reviews and sync_ops cascade away)
+
+-- Sign-in data. RLS is on with no policies: only the API's service connection reads or writes these.
+CREATE TABLE user_credentials (
+  user_id       uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  password_hash text NOT NULL                                  -- argon2id, salt and parameters inside
+);
+CREATE TABLE sessions (
+  id_hash      bytea PRIMARY KEY,                              -- sha256 of the cookie token
+  user_id      uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at   timestamptz NOT NULL,                           -- absolute timeout
+  last_seen_at timestamptz NOT NULL DEFAULT now()              -- idle timeout
+);
+CREATE INDEX sessions_user_idx ON sessions (user_id);
+CREATE TABLE email_tokens (                                    -- one live verification link per account
+  user_id    uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  id_hash    bytea UNIQUE NOT NULL,                            -- sha256 of the token in the link
+  expires_at timestamptz NOT NULL
+);
 
 -- ---------- places ----------
 -- Only OSM-derived and first-party data is stored. Google content (name/rating/reviews) is fetched live.
@@ -181,6 +200,9 @@ CREATE CONSTRAINT TRIGGER expense_has_splits
 -- pg_trigger_depth() = 0 means a direct statement; cascades from a deleted trip still work.
 CREATE FUNCTION expenses_only_void() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  IF OLD.voided_at IS NOT NULL THEN
+    RAISE EXCEPTION 'a voided expense cannot change' USING ERRCODE = '23514';
+  END IF;
   IF (to_jsonb(NEW) - 'voided_at' - 'voided_by') IS DISTINCT FROM (to_jsonb(OLD) - 'voided_at' - 'voided_by') THEN
     RAISE EXCEPTION 'expenses are append-only: only voided_at and voided_by may change' USING ERRCODE = '23514';
   END IF;
@@ -307,6 +329,36 @@ ALTER TABLE map_packs      ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sync_ops       ENABLE ROW LEVEL SECURITY;
 ALTER TABLE audit_log      ENABLE ROW LEVEL SECURITY;   -- no policies: only the service role (which bypasses RLS) reads or writes it
 -- places is shared reference data with no user content, so it stays without RLS.
+ALTER TABLE user_credentials ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sessions         ENABLE ROW LEVEL SECURITY;
+ALTER TABLE email_tokens     ENABLE ROW LEVEL SECURITY;
+
+-- Joining by invite: the only way to add yourself to a trip. The link is single use.
+CREATE FUNCTION join_trip(p_hash bytea, p_name text) RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER
+  SET search_path = public, pg_temp AS $$
+DECLARE t uuid;
+BEGIN
+  IF auth.uid() IS NULL THEN RETURN NULL; END IF;
+  SELECT id INTO t FROM public.trips WHERE invite_hash = p_hash AND invite_expires > now() FOR UPDATE;
+  IF t IS NULL THEN RETURN NULL; END IF;
+  PERFORM pg_advisory_xact_lock(hashtext(t::text));   -- same lock the API takes before adding people
+  IF NOT EXISTS (SELECT 1 FROM public.trip_members WHERE trip_id = t AND user_id = auth.uid())
+     AND (SELECT count(*) FROM public.trip_members WHERE trip_id = t) >= 50 THEN
+    RAISE EXCEPTION 'trip is full' USING ERRCODE = 'TM050';
+  END IF;
+  INSERT INTO public.trip_members (trip_id, user_id, display_name) VALUES (t, auth.uid(), p_name)
+    ON CONFLICT (trip_id, user_id) DO NOTHING;
+  IF FOUND THEN UPDATE public.trips SET invite_hash = NULL, invite_expires = NULL WHERE id = t; END IF;
+  RETURN t;
+END $$;
+CREATE INDEX trips_invite_idx ON trips (invite_hash) WHERE invite_hash IS NOT NULL;
+
+-- A member may set their own UPI id and nothing else on their row.
+CREATE FUNCTION set_my_upi(t uuid, p_upi text) RETURNS boolean LANGUAGE sql SECURITY DEFINER
+  SET search_path = public, pg_temp AS $$
+  WITH u AS (UPDATE public.trip_members SET upi_id = p_upi WHERE trip_id = t AND user_id = auth.uid() RETURNING 1)
+  SELECT EXISTS (SELECT 1 FROM u);
+$$;
 
 -- trips: members read; anyone signed in creates their own; only the owner edits or deletes
 CREATE POLICY trips_select ON trips FOR SELECT USING (is_trip_member(id) OR owner_id = auth.uid());

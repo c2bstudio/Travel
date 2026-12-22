@@ -1,0 +1,27 @@
+import pg from "pg";
+
+const url = process.env.DATABASE_URL;
+if (!url) throw new Error("DATABASE_URL is not set");
+
+export const pool = new pg.Pool({ connectionString: url, max: 10, connectionTimeoutMillis: 3000, statement_timeout: 5000 });
+pool.on("error", (e) => console.error("idle database connection failed:", e.message));
+
+export type Db = pg.PoolClient;
+
+/** Runs `fn` in one transaction as the restricted role, so row-level security limits it to this user's rows. */
+export async function asUser<T>(userId: string, fn: (db: Db) => Promise<T>): Promise<T> {
+  const db = await pool.connect();
+  try {
+    await db.query("BEGIN");
+    await db.query("SET LOCAL ROLE trailmate_app");
+    await db.query("SELECT set_config('app.user_id', $1, true)", [userId]);
+    const out = await fn(db);
+    await db.query("COMMIT");
+    return out;
+  } catch (e) {
+    await db.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    db.release();
+  }
+}

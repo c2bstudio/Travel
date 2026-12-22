@@ -47,7 +47,10 @@ DO $$ BEGIN
   EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS 7 split delete rejected'; END;
   UPDATE expenses SET voided_at = now(), voided_by='c1000000-0000-0000-0000-000000000001' WHERE id='e0000000-0000-0000-0000-000000000001';
   RAISE NOTICE 'PASS 8 void allowed';
-  UPDATE expenses SET voided_at=NULL, voided_by=NULL WHERE id='e0000000-0000-0000-0000-000000000001';
+  BEGIN
+    UPDATE expenses SET voided_at=NULL, voided_by=NULL WHERE id='e0000000-0000-0000-0000-000000000001';
+    RAISE NOTICE 'FAIL 8b a voided expense was restored';
+  EXCEPTION WHEN check_violation THEN RAISE NOTICE 'PASS 8b void is final'; END;
 END $$;
 SELECT 'PASS 9 balances net to zero' WHERE (SELECT sum(net_base_minor) FROM member_balances WHERE trip_id='a1111111-0000-0000-0000-000000000001') = 0;
 SELECT 'FAIL 9 balances do not net to zero' WHERE (SELECT coalesce(sum(net_base_minor),0) FROM member_balances WHERE trip_id='a1111111-0000-0000-0000-000000000001') <> 0;

@@ -18,6 +18,7 @@ MVP scope: web + Android only (iOS deferred). Free-tier MVP costs about $37 in y
 | [docs/06-tier2-checklist.md](docs/06-tier2-checklist.md) | Pre-build system design checklist (Tier 2) |
 | [docs/13-runbook.md](docs/13-runbook.md) | Backup, restore, rollback, alerts, breach plan |
 | [docs/14-phase-status.md](docs/14-phase-status.md) | What each phase has now and what is waiting |
+| [docs/15-test-list.md](docs/15-test-list.md) | What to test by hand on the web and an Android phone |
 
 ## Diagrams (open in a browser)
 

@@ -50,11 +50,11 @@ export const places = new Hono<Env>()
     const p = found.rows[0];
     if (!p) throw notFound();
     const t = p.tags;
-    const summary = await pool.query<{ rating: string | null; count: string }>("SELECT round(avg(rating), 1) AS rating, count(*) FROM reviews WHERE place_id = $1", [id]);
+    const summary = await pool.query<{ rating: string | null; count: string }>("SELECT round(avg(rating), 1) AS rating, count(*) FROM visible_reviews WHERE place_id = $1", [id]);
     // only a first name is shown beside a review
     const reviews = await pool.query(
-      `SELECT split_part(u.name, ' ', 1) AS author, r.rating, r.body, r.created_at AS at
-         FROM reviews r JOIN users u ON u.id = r.user_id WHERE r.place_id = $1 ORDER BY r.created_at DESC LIMIT 20`, [id]);
+      `SELECT r.id, split_part(u.name, ' ', 1) AS author, r.rating, r.body, r.created_at AS at
+         FROM visible_reviews r JOIN users u ON u.id = r.user_id WHERE r.place_id = $1 ORDER BY r.created_at DESC LIMIT 20`, [id]);
     return c.json({
       id: p.id,
       name: p.name ?? "Unnamed place",
@@ -165,6 +165,16 @@ export const me = new Hono<Env>()
          ON CONFLICT (place_id, user_id) DO UPDATE SET rating = $3, body = NULLIF($4, '')`,
         [id, userId, input.rating, input.body],
       ));
+    return c.body(null, 204);
+  })
+  .post("/reviews/:id/report", async (c) => {
+    const id = uuid(c.req.param("id"));
+    const userId = c.get("userId");
+    limit(`report:${userId}`, 10, 60 * 60_000);
+    const { reason } = await body(c, z.strictObject({ reason: z.enum(["spam", "abuse", "false", "personal"]) }));
+    const found = await pool.query("SELECT 1 FROM reviews WHERE id = $1 AND user_id <> $2", [id, userId]);
+    if (!found.rowCount) throw notFound();
+    await asUser(userId, (db) => db.query("INSERT INTO review_reports (review_id, user_id, reason) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [id, userId, reason]));
     return c.body(null, 204);
   })
   .delete("/places/:id/review", async (c) => {

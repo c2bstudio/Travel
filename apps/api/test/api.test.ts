@@ -5,6 +5,7 @@ import { app } from "../src/app";
 import { pool } from "../src/db";
 import { mail } from "../src/mail";
 import { resetLimits } from "../src/http";
+import { purge } from "../src/retention";
 
 const ORIGIN = "http://localhost:8787";
 
@@ -25,7 +26,7 @@ const tokenOf = (url: string) => new URL(url).searchParams.get("verify")!;
 
 async function user(name: string) {
   const email = `${randomUUID()}@example.com`;
-  expect((await call("/auth/signup", "", "POST", { email, password: PASSWORD, name })).status).toBe(202);
+  expect((await call("/auth/signup", "", "POST", { email, password: PASSWORD, name, accept: true })).status).toBe(202);
   const res = await call("/auth/verify", "", "POST", { token: tokenOf(link), password: PASSWORD });
   expect(res.status).toBe(200);
   return { cookie: res.cookie, email, headers: res.headers };
@@ -56,12 +57,12 @@ describe("api", () => {
   it("does not reveal or take over registered accounts", async () => {
     const taken = await user("D");
     link = "";
-    const again = await call("/auth/signup", "", "POST", { email: taken.email, password: "another password", name: "E" });
+    const again = await call("/auth/signup", "", "POST", { email: taken.email, password: "another password", name: "E", accept: true });
     expect([again.status, link]).toEqual([202, ""]);
     expect((await call("/auth/login", "", "POST", { email: taken.email, password: "another password" })).status).toBe(401);
 
     const email = `${randomUUID()}@example.com`;
-    await call("/auth/signup", "", "POST", { email, password: PASSWORD, name: "F" });
+    await call("/auth/signup", "", "POST", { email, password: PASSWORD, name: "F", accept: true });
     expect((await call("/auth/login", "", "POST", { email, password: PASSWORD })).status).toBe(401);
     expect((await call("/auth/verify", "", "POST", { token: tokenOf(link), password: "not the password" })).status).toBe(401);
   });
@@ -446,6 +447,49 @@ describe("api", () => {
     expect(good).toEqual({ photo: { src: "https://thumb.wikimedia.org/a.jpg", page: "https://commons.wikimedia.org/wiki/File:A.jpg", credit: "Asha", license: "CC BY-SA 4.0", nearby: true } });
     expect(await (await app.request(`/v1/places/${id2}/photo`)).json()).toEqual({ photo: null, unavailable: true });
     net.mockRestore();
+  });
+
+  it("asks for a sign-in on every route that is not deliberately public", async () => {
+    const open = ["/healthz", "/v1/discover", "/v1/search", "/v1/suggest", "/v1/places/", "/v1/auth/signup", "/v1/auth/verify", "/v1/auth/login", "/v1/auth/forgot", "/v1/auth/reset"];
+    const guarded = app.routes.filter((r) => r.method !== "ALL" && r.path.startsWith("/v1/") && !open.some((o) => r.path.startsWith(o)));
+    expect(guarded.length).toBeGreaterThan(20);
+    for (const route of guarded) {
+      const res = await app.request(route.path.replace(/:\w+/g, randomUUID()), {
+        method: route.method, headers: { origin: ORIGIN, "content-type": "application/json" }, body: route.method === "GET" ? undefined : "{}",
+      });
+      expect(`${route.method} ${route.path} ${res.status}`).toBe(`${route.method} ${route.path} 401`);
+      resetLimits();
+    }
+    expect((await app.request("/healthz")).status).toBe(200);
+  });
+
+  it("needs the terms accepted, exports a person's own data, hides a thrice-reported review and purges old rows", async () => {
+    expect((await call("/auth/signup", "", "POST", { email: `${randomUUID()}@example.com`, password: PASSWORD, name: "No" })).status).toBe(400);
+
+    const author = await user("Writer");
+    const placeId = (await pool.query<{ id: string }>(
+      "INSERT INTO places (osm_id, osm_type, category, name, geom) VALUES (63001, 'n', 'viewpoint', 'Rep', ST_SetSRID(ST_MakePoint(73, 16), 4326)::geography) ON CONFLICT (osm_type, osm_id) DO UPDATE SET name = 'Rep' RETURNING id")).rows[0]!.id;
+    await pool.query("DELETE FROM reviews WHERE place_id = $1", [placeId]);
+    expect((await send(author.cookie, "PUT", `/me/places/${placeId}/review`, { rating: 1, body: "mine" })).status).toBe(204);
+    const shown = async () => ((await (await app.request(`/v1/places/${placeId}`)).json()) as { reviews: { id: string }[] }).reviews;
+    const [review] = await shown();
+    expect((await send(author.cookie, "POST", `/me/reviews/${review!.id}/report`, { reason: "spam" })).status).toBe(404); // not your own
+    for (const name of ["One", "Two", "Three"]) {
+      expect(await shown()).toHaveLength(1);
+      const reporter = await user(name);
+      expect((await send(reporter.cookie, "POST", `/me/reviews/${review!.id}/report`, { reason: "abuse" })).status).toBe(204);
+    }
+    expect(await shown()).toHaveLength(0);
+
+    const file = await send(author.cookie, "GET", "/account/export");
+    expect(file.headers.get("content-disposition")).toContain("attachment");
+    const data = (await file.json()) as { account: { email: string }; reviews: unknown[] };
+    expect([data.account.email, data.reviews.length]).toEqual([author.email, 1]);
+    expect(JSON.stringify(data)).not.toContain("password");
+
+    await pool.query("INSERT INTO users (email, name, created_at) VALUES ($1, 'Old', now() - interval '8 days')", [`${randomUUID()}@example.com`]);
+    expect((await purge()).accounts).toBeGreaterThan(0);
+    expect((await send(author.cookie, "GET", "/auth/me")).status).toBe(200);
   });
 
   it("returns 404 to outsiders on every trip route", async () => {

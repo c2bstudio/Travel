@@ -5,6 +5,7 @@ import { bodyLimit } from "hono/body-limit";
 import { secureHeaders } from "hono/secure-headers";
 import { account } from "./account";
 import { auth } from "./auth";
+import { pool } from "./db";
 import { discover } from "./discover";
 import { problem, Problem, type Env } from "./http";
 import { photos } from "./photos";
@@ -51,6 +52,16 @@ app.use("/v1/*", async (c, next) => {
   const nonBrowser = !from && !c.req.header("cookie");
   if (c.req.method !== "GET" && c.req.method !== "HEAD" && from !== origin && !nonBrowser) throw new Problem(403, "Cross-site request blocked");
   await next();
+});
+
+// for uptime checks: says only whether the app can reach its database
+app.get("/healthz", async (c) => {
+  try {
+    await pool.query("SELECT 1");
+    return c.json({ ok: true });
+  } catch {
+    return c.json({ ok: false }, 503);
+  }
 });
 
 app.route("/v1/auth", auth);

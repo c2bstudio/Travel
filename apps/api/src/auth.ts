@@ -74,7 +74,8 @@ export const requireUser: MiddlewareHandler<Env> = async (c, next) => {
 
 const email = z.email().max(254).transform((s) => s.toLowerCase());
 const password = z.string().min(8).max(200);
-const Signup = z.strictObject({ email, password, name: z.string().trim().min(1).max(60) });
+// accept: the terms and privacy notice, and being 13 or older
+const Signup = z.strictObject({ email, password, name: z.string().trim().min(1).max(60), accept: z.literal(true) });
 // Sign-in checks size only: a badly formed email or short password gets the same answer as a wrong one.
 const attempt = z.string().min(1).max(200);
 const Login = z.strictObject({ email: z.string().trim().max(254).transform((s) => s.toLowerCase()), password: attempt });
@@ -115,8 +116,8 @@ export const auth = new Hono<Env>()
       await db.query("BEGIN");
       // an unverified account can be claimed again; a verified one is left alone
       const made = await db.query<{ id: string }>(
-        `INSERT INTO users (email, name) VALUES ($1, $2)
-         ON CONFLICT (email) DO UPDATE SET name = excluded.name WHERE users.verified_at IS NULL RETURNING id`,
+        `INSERT INTO users (email, name, terms_accepted_at) VALUES ($1, $2, now())
+         ON CONFLICT (email) DO UPDATE SET name = excluded.name, terms_accepted_at = now() WHERE users.verified_at IS NULL RETURNING id`,
         [input.email, input.name],
       );
       id = made.rows[0]?.id;
@@ -156,7 +157,7 @@ export const auth = new Hono<Env>()
     const used = await pool.query("DELETE FROM email_tokens WHERE user_id = $1 AND id_hash = $2", [user.id, sha256(input.token)]);
     if (!used.rowCount) throw new Problem(401, "That code or password is incorrect");
     await pool.query("UPDATE users SET verified_at = now() WHERE id = $1", [user.id]);
-    return c.json({ name: user.name, ...(await startSession(c, user.id, user.password_hash)) });
+    return c.json({ name: user.name, id: user.id, ...(await startSession(c, user.id, user.password_hash)) });
   })
   .post("/login", perIp("login", 10), async (c) => {
     const input = await body(c, Login);
@@ -164,7 +165,7 @@ export const auth = new Hono<Env>()
     const user = await account(input.email);
     const ok = await verifyPassword(input.password, user?.password_hash ?? (await DUMMY));
     if (!user || !ok || !user.verified) throw new Problem(401, "Email or password is incorrect");
-    return c.json({ name: user.name, ...(await startSession(c, user.id, user.password_hash)) });
+    return c.json({ name: user.name, id: user.id, ...(await startSession(c, user.id, user.password_hash)) });
   })
   // Same answer and same single query whether or not the account exists.
   .post("/forgot", perIp("forgot", 5), async (c) => {

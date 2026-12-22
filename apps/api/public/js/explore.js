@@ -280,7 +280,18 @@ function reviewSection(id, place, mine, redraw) {
     !place.reviews.length && h("p text-sm opacity-70", {}, "No Trailmate user has reviewed this yet. Reviews start empty and grow as people visit."),
     h("a link link-primary text-sm", { href: `https://www.google.com/maps/search/?${new URLSearchParams({ api: "1", query: `${place.name} ${place.lat},${place.lng}` })}`, target: "_blank", rel: "noopener noreferrer" }, "See reviews on Google Maps"),
     form,
-    place.reviews.map((r) => h("div text-sm", {}, h("div flex items-center gap-2", {}, h("strong", {}, r.author), stars(r.rating), h("span opacity-60", {}, day(r.at))), r.body && h("p", {}, r.body))));
+    place.reviews.map((r) => h("div text-sm", {}, h("div flex items-center gap-2", {}, h("strong", {}, r.author), stars(r.rating), h("span opacity-60", {}, day(r.at))), r.body && h("p", {}, r.body), session.user && reportControl(r.id))));
+}
+
+function reportControl(reviewId) {
+  const pick = select({ "aria-label": "Why report this review", class: "select-xs !w-44" },
+    [["", "Report this review"], ["spam", "Spam or advertising"], ["abuse", "Abusive"], ["false", "Not true"], ["personal", "Shares personal details"]]);
+  pick.addEventListener("change", () => pick.value && busy(pick, async () => {
+    await api(`/me/reviews/${reviewId}/report`, "POST", { reason: pick.value });
+    toast("Thank you. It will be checked.", "ok");
+    pick.replaceWith(h("small opacity-60", {}, "Reported"));
+  }));
+  return pick;
 }
 
 function signInFirst() {

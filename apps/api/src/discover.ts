@@ -48,7 +48,7 @@ export const discover = new Hono<Env>().get("/discover", perIp("discover", 60), 
             ST_Distance(geom, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography) AS distance,
             COALESCE(r.reviews, 0)::int AS reviews, COALESCE(r.stars, 0)::int AS stars
        FROM places
-       LEFT JOIN (SELECT place_id, count(*) AS reviews, sum(rating) AS stars FROM reviews GROUP BY place_id) r ON r.place_id = places.id
+       LEFT JOIN (SELECT place_id, count(*) AS reviews, sum(rating) AS stars FROM visible_reviews GROUP BY place_id) r ON r.place_id = places.id
       WHERE category = $3 AND name IS NOT NULL
         AND ST_DWithin(geom, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography, $4)
         AND ($5::text IS NULL OR name ILIKE $5)

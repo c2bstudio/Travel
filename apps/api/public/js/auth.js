@@ -61,6 +61,14 @@ export function authScreen(view, mode, onSignedIn) {
     });
   }
 
+  const accept = h("input checkbox checkbox-sm", { type: "checkbox", id: "accept" });
+  const acceptError = h("small text-error", { id: "e-accept" });
+  accept.addEventListener("change", () => { acceptError.textContent = ""; accept.removeAttribute("aria-invalid"); });
+  const agreement = mode === "signup" && h("div flex flex-col gap-1", {},
+    h("div flex gap-2 items-start text-sm", {}, accept, h("label", { for: "accept" }, "I am 13 or older and accept the terms and privacy notice.")),
+    h("div flex gap-3 text-sm pl-7", {}, h("a link link-primary", { href: "#/terms", target: "_blank" }, "Terms"), h("a link link-primary", { href: "#/privacy", target: "_blank" }, "Privacy")),
+    acceptError);
+
   /** For sign-in only "is it filled", so nothing hints at which part is wrong. */
   function check({ name = "", email = "", password = "" }) {
     const found = {
@@ -70,8 +78,15 @@ export function authScreen(view, mode, onSignedIn) {
     };
     for (const f of m.fields) setError(f, found[f]);
     const bad = m.fields.find((f) => found[f]);
+    const unaccepted = mode === "signup" && !accept.checked;
+    if (unaccepted) {
+      acceptError.textContent = "Tick the box to continue";
+      accept.setAttribute("aria-invalid", "true");
+      accept.setAttribute("aria-describedby", "e-accept");
+    }
     if (bad) controls[bad].focus();
-    return !bad;
+    else if (unaccepted) accept.focus();
+    return !bad && !unaccepted;
   }
 
   async function send() {
@@ -80,7 +95,7 @@ export function authScreen(view, mode, onSignedIn) {
     const { email, password, name } = values;
     if (mode === "signup" || mode === "forgot") {
       const { message } = mode === "signup"
-        ? await api("/auth/signup", "POST", { email, password, name })
+        ? await api("/auth/signup", "POST", { email, password, name, accept: true })
         : await api("/auth/forgot", "POST", { email });
       if (!form.isConnected) return toast(message, "ok"); // the person has moved to another screen
       return view.replaceChildren(shell(icon("mail-check", "!w-12 !h-12 text-primary"), h("h1 text-2xl font-bold", {}, "Check your email"), h("p", {}, message), h("a btn btn-primary", { href: "#/signin" }, "Back to sign in")));
@@ -110,11 +125,12 @@ export function authScreen(view, mode, onSignedIn) {
   }
 
   const shell = (...children) =>
-    h("div min-h-dvh hero flex items-center justify-center p-4", {}, h("div view card bg-base-100 text-base-content w-full max-w-md shadow-2xl", {}, h("div card-body gap-3", {}, ...children)));
+    h("div min-h-dvh flex items-center justify-center p-4", {}, h("div view card bg-base-100 text-base-content w-full max-w-md shadow-2xl", {}, h("div card-body gap-3", {}, ...children)));
 
   const form = h("form flex flex-col gap-3", { noValidate: true, onsubmit: (e) => { e.preventDefault(); busy(form, send); } },
     m.fields.map((f) => h("div flex flex-col gap-1", {}, boxes[f], errors[f])),
     m.fresh && h("div flex flex-col gap-1", {}, bar, strength, h("small opacity-60", {}, "8 or more characters. A few unrelated words make a strong one.")),
+    agreement,
     h("button btn btn-primary", { type: "submit" }, m.button));
 
   view.replaceChildren(shell(

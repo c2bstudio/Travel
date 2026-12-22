@@ -2,6 +2,7 @@
 import { $, api, h, icon, session, toast } from "./core.js";
 import { authScreen, tokens } from "./auth.js";
 import { explore } from "./explore.js";
+import { legal } from "./legal.js";
 import { home, profile, saved } from "./pages.js";
 import { tripList, tripPage } from "./trips.js";
 import { skipped, syncPrefs, welcome, localPrefs } from "./welcome.js";
@@ -37,6 +38,7 @@ function render() {
   const view = $("#view");
   const full = route === "welcome" || route === "preferences" || AUTH.includes(route);
   chrome(route, full);
+  const isLegal = route === "privacy" || route === "terms";
   view.hidden = route === "explore";
   $("#explore").hidden = route !== "explore";
   document.title = `${MENU.find((m) => m[0] === route)?.[1] ?? "Welcome"} - Trailmate`;
@@ -47,6 +49,7 @@ function render() {
     view.replaceChildren(h("div p-8 text-center", {}, h("p", {}, e.message), h("button btn btn-primary mt-3", { type: "button", onclick: render }, "Try again")));
   };
   try {
+    if (isLegal) return legal(view, route);
     if (route === "explore") return explore(id, query);
     if (route === "welcome") return welcome(view);
     if (route === "preferences") return welcome(view, { redo: true });

@@ -44,6 +44,27 @@ export const account = new Hono<Env>()
     deleteCookie(c, COOKIE, { path: "/", secure: true });
     return c.body(null, 204);
   })
+  // Everything kept about the person, in one file they can keep. Other people's details are left out.
+  .get("/export", async (c) => {
+    const userId = c.get("userId");
+    limit(`export:${userId}`, 5, 60 * 60_000);
+    const rows = async (sql: string) => (await pool.query(sql, [userId])).rows;
+    const out = {
+      exportedAt: new Date().toISOString(),
+      account: (await rows("SELECT name, email, home_currency, created_at, terms_accepted_at FROM users WHERE id = $1"))[0],
+      preferences: (await rows("SELECT traveller, interests, budget, transport FROM user_preferences WHERE user_id = $1"))[0] ?? null,
+      savedPlaces: await rows("SELECT p.name, p.category, s.created_at FROM saved_places s JOIN places p ON p.id = s.place_id WHERE s.user_id = $1"),
+      reviews: await rows("SELECT p.name AS place, r.rating, r.body, r.created_at FROM reviews r JOIN places p ON p.id = r.place_id WHERE r.user_id = $1"),
+      reports: await rows("SELECT review_id, reason, created_at FROM review_reports WHERE user_id = $1"),
+      trips: await rows("SELECT t.name, m.role, m.display_name, m.upi_id, m.joined_at FROM trip_members m JOIN trips t ON t.id = m.trip_id WHERE m.user_id = $1"),
+      plans: await rows("SELECT t.name AS trip, p.name AS place, i.day_index + 1 AS day, i.visit_time, i.note FROM trip_items i JOIN trip_members m ON m.trip_id = i.trip_id AND m.user_id = $1 JOIN trips t ON t.id = i.trip_id JOIN places p ON p.id = i.place_id"),
+      expensesPaid: await rows("SELECT t.name AS trip, e.title, e.base_amount_minor, e.created_at FROM expenses e JOIN trip_members m ON m.id = e.paid_by JOIN trips t ON t.id = e.trip_id WHERE m.user_id = $1"),
+      expenseShares: await rows("SELECT t.name AS trip, e.title, s.base_share_minor FROM expense_splits s JOIN trip_members m ON m.id = s.member_id JOIN expenses e ON e.id = s.expense_id JOIN trips t ON t.id = e.trip_id WHERE m.user_id = $1"),
+    };
+    c.header("content-disposition", 'attachment; filename="trailmate-my-data.json"');
+    c.header("cache-control", "no-store");
+    return c.json(out);
+  })
   // Erases the person. Shared bills stay, because other people's balances depend on them.
   .post("/delete", async (c) => {
     const input = await body(c, z.strictObject({ password: secret }));

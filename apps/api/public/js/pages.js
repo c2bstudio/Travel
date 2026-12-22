@@ -68,6 +68,9 @@ export function profile(view, signOut) {
         const control = e.currentTarget;
         if (await ask("Sign out everywhere?", "Every device, including this one, has to sign in again.", "Sign out everywhere")) busy(control, async () => { await api("/account/sign-out-everywhere", "POST", {}); gone("Signed out everywhere"); });
       } }, "Sign out on every device")),
+    card(h("h2 font-semibold", {}, "Your data"),
+      h("a btn btn-outline", { href: "/v1/account/export", download: "trailmate-my-data.json" }, "Download my data"),
+      h("div flex gap-3 text-sm", {}, h("a link link-primary", { href: "#/privacy" }, "Privacy notice"), h("a link link-primary", { href: "#/terms" }, "Terms of use"))),
     card(h("h2 font-semibold text-error", {}, "Delete account"),
       h("p text-sm", {}, "This cannot be undone. Shared bills stay, under “Former member”."),
       h("form flex gap-2 items-end", { onsubmit: submit(async (v) => {

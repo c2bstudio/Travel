@@ -1,0 +1,272 @@
+// The map: search by category, click any place or map label, read about it and act on it.
+import * as maplibregl from "/vendor/maplibre-gl.mjs";
+import { $, api, ask, busy, CATEGORIES, day, field, h, icon, loading, select, session, submit, toast } from "./core.js";
+
+maplibregl.setWorkerUrl("/vendor/maplibre-gl-worker.mjs");
+
+const HOME = { center: [73.8278, 15.4909], zoom: 11 }; // Panaji; the loaded listings cover Goa
+const RADIUS = { walk: "2000", bike: "10000", car: "30000", public: "10000" };
+let map, markers = [], category = null, latest = 0, opened = 0, asked = null;
+let root, panel, detail, list, status, more, filters;
+
+function build() {
+  root = $("#explore");
+  const mapBox = h("div h-full w-full", { id: "map", role: "region", "aria-label": "Map. Select a place to read about it." });
+  status = h("p text-sm opacity-70", { role: "status" });
+  list = h("ol flex flex-col gap-2");
+  more = h("button btn btn-sm btn-outline", { type: "button", hidden: true }, "Show more");
+  more.addEventListener("click", () => load(Number(more.dataset.offset)));
+
+  filters = h("form flex flex-col gap-2", { onsubmit: (e) => { e.preventDefault(); run(); }, onchange: (e) => { if (e.target.name !== "q") run(); } },
+    h("label input w-full", {}, icon("search"), h("input", { name: "q", type: "search", maxLength: 60, placeholder: "Search by name", "aria-label": "Search by name" })),
+    h("div flex flex-wrap gap-3 items-center text-sm", {},
+      select({ name: "radius", "aria-label": "Distance", class: "select-sm !w-28" }, [["2000", "2 km"], ["10000", "10 km"], ["30000", "30 km"]], RADIUS[session.prefs?.transport] ?? "10000"),
+      h("label flex items-center gap-1", {}, h("input checkbox checkbox-sm", { type: "checkbox", name: "open_now", value: "1" }), "Open now"),
+      h("label flex items-center gap-1", {}, h("input checkbox checkbox-sm", { type: "checkbox", name: "veg", value: "1" }), "Vegetarian food")),
+    h("button btn btn-sm btn-primary", { type: "submit" }, "Search this area"));
+
+  const chips = h("div flex gap-2 overflow-x-auto lg:flex-wrap lg:overflow-visible shrink-0 pb-1", { role: "group", "aria-label": "Looking for" },
+    Object.entries(CATEGORIES).map(([key, [label, name]]) =>
+      h("button btn btn-sm choice btn-outline border-base-300 shrink-0", { type: "button", "data-category": key, "aria-pressed": "false", onclick: () => choose(key) }, icon(name, "!w-4 !h-4"), label)));
+
+  panel = h("div absolute z-10 bottom-0 inset-x-0 max-h-[55%] lg:inset-y-3 lg:left-3 lg:right-auto lg:w-96 lg:max-h-none overflow-y-auto bg-base-100 rounded-box shadow-xl p-3 flex flex-col gap-3",
+    {}, chips, filters, status, list, more);
+  detail = h("div sheet absolute z-20 inset-x-0 bottom-0 max-h-[85%] lg:inset-y-3 lg:right-3 lg:left-auto lg:w-96 lg:max-h-none overflow-y-auto bg-base-100 rounded-box shadow-2xl", { hidden: true, role: "dialog", "aria-label": "Place details" });
+  const tools = h("div absolute z-10 top-3 right-3 flex flex-col gap-2", {},
+    h("button btn btn-square btn-sm", { type: "button", title: "World view", "aria-label": "World view", onclick: () => map.flyTo({ center: [30, 20], zoom: 1.4 }) }, icon("globe")),
+    h("button btn btn-square btn-sm", { type: "button", title: "Go to Goa", "aria-label": "Go to Goa", onclick: () => map.flyTo(HOME) }, icon("map-pin")),
+    h("button btn btn-square btn-sm", { type: "button", title: "Use my location", "aria-label": "Use my location", onclick: locate }, icon("locate-fixed")));
+  root.replaceChildren(mapBox, panel, tools, detail);
+
+  map = new maplibregl.Map({ container: mapBox, ...HOME, style: "https://tiles.openfreemap.org/styles/liberty" });
+  map.addControl(new maplibregl.NavigationControl(), "bottom-right");
+  // plain raster tiles if the detailed map cannot be fetched
+  map.once("error", () => {
+    if (!map.isStyleLoaded()) map.setStyle({ version: 8, sources: { osm: { type: "raster", tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"], tileSize: 256, attribution: "© OpenStreetMap contributors" } }, layers: [{ id: "osm", type: "raster", source: "osm" }] });
+  });
+  map.on("click", (e) => mapClick(e).catch((err) => toast(err.message, "bad")));
+  map.on("mousemove", (e) => { map.getCanvas().style.cursor = labelAt(e.point) ? "pointer" : ""; });
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && !detail.hidden && !$("#ask").open) close(); });
+}
+
+const labelAt = (point) =>
+  map.queryRenderedFeatures([[point.x - 6, point.y - 6], [point.x + 6, point.y + 6]])
+    .find((f) => f.layer.type === "symbol" && (f.properties["name:latin"] || f.properties.name_en || f.properties.name));
+
+async function mapClick(e) {
+  const f = labelAt(e.point);
+  if (!f) return close();
+  const name = f.properties.name || f.properties["name:latin"] || f.properties.name_en;
+  const [lng, lat] = f.geometry.type === "Point" ? f.geometry.coordinates : e.lngLat.toArray();
+  const mine = ++opened; // a later selection or closing the panel makes this answer stale
+  let id;
+  try {
+    ({ id } = await api(`/places/near?${new URLSearchParams({ lat, lng, name: name.slice(0, 120) })}`));
+  } catch (error) {
+    if (mine === opened) close(); // never leave a half-loaded or out-of-date panel behind
+    throw error;
+  }
+  if (mine !== opened) return;
+  if (id) return open(id);
+  // a label we have no listing for: a country, a town, or a shop outside the loaded region
+  const kind = String(f.properties.class ?? f.sourceLayer ?? "place").replaceAll("_", " ");
+  show(
+    header(f.properties["name:latin"] || name, kind, "map-pin"),
+    h("div p-4 flex flex-col gap-3", {},
+      h("p text-sm opacity-70", {}, "There is no listing under this name. Full details cover shops, stays and sights in Goa."),
+      h("div flex gap-2 flex-wrap", {}, directions(lat, lng), h("button btn btn-sm", { type: "button", onclick: () => map.flyTo({ center: [lng, lat], zoom: Math.min(map.getZoom() + 3, 16) }) }, icon("zoom-in"), "Zoom here"))),
+  );
+}
+
+const directions = (lat, lng) =>
+  h("a btn btn-sm btn-primary", { href: `https://www.openstreetmap.org/directions?${new URLSearchParams({ to: `${lat},${lng}` })}`, target: "_blank", rel: "noopener noreferrer" }, icon("navigation"), "Directions");
+
+const header = (title, sub, name) =>
+  h("div hero p-4 flex items-start gap-3 sticky top-0 z-10", {}, icon(name, "!w-8 !h-8"),
+    h("div min-w-0 flex-1", {}, h("h2 text-lg font-bold break-words", {}, title), h("p text-sm opacity-80 capitalize", {}, sub)),
+    h("button btn btn-sm btn-square btn-ghost", { type: "button", "aria-label": "Close details", onclick: close }, icon("x")));
+
+function show(...children) {
+  detail.hidden = false;
+  detail.replaceChildren(...children);
+  detail.scrollTop = 0;
+}
+
+function close() {
+  opened++;
+  detail.hidden = true;
+  if (location.hash.startsWith("#/explore/")) history.replaceState(null, "", "#/explore");
+}
+
+const stars = (rating) => h("span inline-flex text-accent", { role: "img", "aria-label": `${rating} out of 5` }, [1, 2, 3, 4, 5].map((n) => icon("star", `!w-4 !h-4 ${n <= Math.round(rating) ? "!fill-current" : ""}`)));
+
+async function open(id, fly = false) {
+  const mine = ++opened;
+  show(loading());
+  let place, own = { saved: false, review: null }, trips = [];
+  try {
+    place = await api(`/places/${id}`);
+    if (session.user) [own, { trips }] = await Promise.all([api(`/me/places/${id}`), api("/trips")]);
+  } catch (e) {
+    if (mine === opened) show(header("Could not load", "", "triangle-alert"), h("div p-4", {}, e.message, h("button btn btn-sm ml-2", { type: "button", onclick: () => open(id, fly) }, "Try again")));
+    return;
+  }
+  if (mine !== opened) return;
+  if (fly) map.flyTo({ center: [place.lng, place.lat], zoom: 16 });
+  const [label, iconName] = CATEGORIES[place.category] ?? ["Place", "map-pin"];
+  const redraw = () => (mine === opened ? open(id) : null);
+  const row = (name, content) => content && h("li flex gap-3 items-start", {}, icon(name, "text-primary mt-0.5"), h("div min-w-0 break-words", {}, content));
+
+  const save = h("button btn btn-sm", { type: "button", class: own.saved ? "btn-secondary" : "btn-outline border-base-300", "aria-pressed": String(own.saved) }, icon("bookmark", own.saved ? "!fill-current" : ""), own.saved ? "Saved" : "Save");
+  save.addEventListener("click", () => {
+    if (!session.user) return signInFirst();
+    busy(save, async () => { await api(`/me/saved/${id}`, own.saved ? "DELETE" : "PUT"); toast(own.saved ? "Removed from saved" : "Saved", "ok"); await redraw(); });
+  });
+
+  let add;
+  if (session.user && trips.length) {
+    add = h("form flex gap-2 items-end", { onsubmit: submit(async (v) => {
+      await api(`/trips/${v.trip}/items`, "POST", { placeId: id, day: Number(v.day) });
+      toast(`Added to ${trips.find((t) => t.id === v.trip).name}`, "ok");
+    }) },
+      field("Add to trip", select({ name: "trip" }, trips.map((t) => [t.id, t.name]))),
+      field("Day", select({ name: "day", class: "!w-24" }, Array.from({ length: 14 }, (_, d) => [d, `Day ${d + 1}`]))),
+      h("button btn btn-primary", { type: "submit" }, "Add"));
+  } else {
+    add = h("a btn btn-sm btn-outline border-base-300", { href: session.user ? "#/trips" : "#/signup" }, icon("calendar-plus"), session.user ? "Create a trip to plan this" : "Sign up to plan a trip");
+  }
+
+  show(
+    header(place.name, label, iconName),
+    h("div p-4 flex flex-col gap-4 stagger", {},
+      h("div flex items-center gap-2 flex-wrap text-sm", {},
+        place.reviewCount ? [h("strong", {}, place.rating.toFixed(1)), stars(place.rating), h("span opacity-70", {}, `(${place.reviewCount})`)] : h("span opacity-70", {}, "No reviews yet"),
+        place.openNow === null ? null : h("span badge", { class: place.openNow ? "badge-success" : "badge-error" }, place.openNow ? "Open now" : "Closed now")),
+      h("div flex gap-2 flex-wrap", {},
+        directions(place.lat, place.lng), save,
+        place.phone && h("a btn btn-sm btn-outline border-base-300", { href: `tel:${place.phone.replace(/[^+\d]/g, "")}` }, icon("phone"), "Call"),
+        place.website && h("a btn btn-sm btn-outline border-base-300", { href: place.website, target: "_blank", rel: "noopener noreferrer nofollow" }, icon("external-link"), "Website"),
+        h("button btn btn-sm btn-outline border-base-300", { type: "button", onclick: () => busy(save, async () => {
+          await navigator.clipboard.writeText(`${location.origin}/#/explore/${id}`);
+          toast("Link copied", "ok");
+        }) }, icon("share-2"), "Share")),
+      add,
+      place.description && h("p", {}, place.description),
+      h("ul flex flex-col gap-2 text-sm", {},
+        row("map-pin", place.address ?? `${place.lat.toFixed(5)}, ${place.lng.toFixed(5)}`),
+        row("clock", place.hours ?? "Opening hours not listed"),
+        row("phone", place.phone),
+        row("globe", place.website && h("a link", { href: place.website, target: "_blank", rel: "noopener noreferrer nofollow" }, new URL(place.website).hostname)),
+        place.details.map(([name, value]) => row("info", `${name}: ${value}`))),
+      reviewSection(id, place, own.review, redraw),
+      h("p text-xs opacity-50", {}, "Place data © OpenStreetMap contributors. Reviews are written by Trailmate users.")),
+  );
+}
+
+function reviewSection(id, place, mine, redraw) {
+  let rating = mine?.rating ?? 0;
+  const picker = h("div flex", { role: "group", "aria-label": "Your rating" });
+  const paint = () => picker.replaceChildren(...[1, 2, 3, 4, 5].map((n) =>
+    h("button btn btn-ghost btn-sm btn-square text-accent", { type: "button", "aria-label": `${n} star${n > 1 ? "s" : ""}`, "aria-pressed": String(n === rating), onclick: () => { rating = n; paint(); picker.children[n - 1].focus(); } }, icon("star", n <= rating ? "!fill-current" : ""))));
+  paint();
+  const form = session.user
+    ? h("form flex flex-col gap-2", { onsubmit: submit(async (v) => {
+        if (!rating) throw new Error("Pick a star rating first");
+        await api(`/me/places/${id}/review`, "PUT", { rating, body: v.body });
+        toast("Review posted", "ok");
+        await redraw();
+      }) },
+        picker,
+        h("textarea textarea w-full", { name: "body", maxLength: 2000, rows: 2, placeholder: "What was it like?", "aria-label": "Your review", value: mine?.body ?? "" }),
+        h("div flex gap-2", {},
+          h("button btn btn-sm btn-primary", { type: "submit" }, mine ? "Update review" : "Post review"),
+          mine && h("button btn btn-sm btn-ghost", { type: "button", onclick: async (e) => {
+            const control = e.currentTarget;
+            if (await ask("Delete your review?", "It is removed for everyone.", "Delete review")) busy(control, async () => { await api(`/me/places/${id}/review`, "DELETE"); await redraw(); });
+          } }, "Delete")))
+    : h("a link link-primary text-sm", { href: "#/signin" }, "Sign in to write a review");
+  return h("div flex flex-col gap-3 border-t border-base-300 pt-3", {},
+    h("h3 font-semibold", {}, "Reviews"), form,
+    place.reviews.map((r) => h("div text-sm", {}, h("div flex items-center gap-2", {}, h("strong", {}, r.author), stars(r.rating), h("span opacity-60", {}, day(r.at))), r.body && h("p", {}, r.body))));
+}
+
+function signInFirst() {
+  toast("Sign in to save places", "info");
+  location.hash = "#/signin";
+}
+
+function choose(key) {
+  category = key;
+  for (const b of panel.querySelectorAll("[data-category]")) b.setAttribute("aria-pressed", String(b.dataset.category === key));
+  close();
+  run();
+}
+
+function run() {
+  if (!category) return choose("attraction");
+  const { lat, lng } = map.getCenter().wrap();
+  asked = { ...Object.fromEntries(new FormData(filters)), category, lat, lng };
+  if (category !== "restaurant") delete asked.veg;
+  return load();
+}
+
+async function load(offset = 0) {
+  const mine = ++latest;
+  more.hidden = true;
+  status.textContent = "Searching…";
+  if (!offset) {
+    markers.forEach((m) => m.remove());
+    markers = [];
+    list.replaceChildren();
+  }
+  try {
+    const { places, total, nextOffset } = await api(`/discover?${new URLSearchParams({ ...asked, offset })}`);
+    if (mine !== latest) return;
+    for (const p of places) {
+      const marker = new maplibregl.Marker({ color: "#0f6b6b" }).setLngLat([p.lng, p.lat]).addTo(map);
+      marker.getElement().setAttribute("aria-label", p.name);
+      marker.getElement().addEventListener("click", (e) => { e.stopPropagation(); open(p.id, true); });
+      markers.push(marker);
+      list.append(h("li view", {}, h("button lift w-full text-left border border-base-300 rounded-field p-3 cursor-pointer", { type: "button", onclick: () => open(p.id, true) },
+        h("div font-semibold", {}, p.name),
+        h("div text-xs opacity-70", {}, p.why),
+        p.openNow !== null && h("span badge badge-sm mt-1", { class: p.openNow ? "badge-success" : "badge-error" }, p.openNow ? "Open now" : "Closed now"))));
+    }
+    status.textContent = total ? `Showing ${offset + places.length} of ${total === 500 ? "500 or more" : total}` : "Nothing found here. Listings cover Goa: try a wider distance, or press the pin button to go there.";
+    more.hidden = nextOffset === null;
+    more.dataset.offset = String(nextOffset);
+  } catch (error) {
+    if (mine !== latest) return;
+    status.replaceChildren(error.message, h("button btn btn-xs ml-2", { type: "button", onclick: () => load(offset) }, "Try again"));
+  }
+}
+
+function locate() {
+  if (!navigator.geolocation) return toast("This browser cannot share your location. Move the map instead.", "bad");
+  navigator.geolocation.getCurrentPosition(
+    ({ coords }) => { map.jumpTo({ center: [coords.longitude, coords.latitude], zoom: 13 }); run(); },
+    () => toast("Location is off or blocked. Move the map to where you are and search.", "bad"),
+    { timeout: 10000, maximumAge: 60000 },
+  );
+}
+
+let shownFor; // rebuild after sign-in or sign-out, so no one sees another person's buttons
+export function explore(placeId, wanted) {
+  $("#explore").hidden = false;
+  if (!map || shownFor !== session.user) {
+    // answers still on the way belong to whoever was here before
+    opened++;
+    latest++;
+    map?.remove();
+    markers = [];
+    category = null;
+    shownFor = session.user;
+    build();
+    if (!list.childElementCount) status.textContent = "Pick a category, or select any name on the map.";
+  }
+  map.resize();
+  // the search panel covers part of the map: keep pins and the search centre in the part still visible
+  map.setPadding(innerWidth < 1024 ? { top: 0, right: 0, left: 0, bottom: panel.offsetHeight } : { top: 0, right: 0, bottom: 0, left: panel.offsetWidth + 12 });
+  if (wanted && CATEGORIES[wanted]) choose(wanted);
+  if (placeId) open(placeId, true);
+}

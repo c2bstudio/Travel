@@ -1,176 +1,39 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="trailmate">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Trailmate demo</title>
+  <title>Trailmate</title>
   <link rel="stylesheet" href="/vendor/maplibre-gl.css">
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/app.css">
 </head>
-<body>
-  <header>
-    <h1>Trailmate</h1>
-    <nav>
-      <button type="button" data-view="discover" aria-pressed="true">Discover</button>
-      <button type="button" data-view="trips" aria-pressed="false">Trips</button>
-    </nav>
-  </header>
-  <p id="message" role="status" aria-live="polite"></p>
-
-  <main id="discover">
-    <section class="panel">
-      <form id="search">
-        <div class="chips" role="group" aria-label="Looking for">
-          <button type="button" data-category="attraction" aria-pressed="true">Attractions</button>
-          <button type="button" data-category="restaurant" aria-pressed="false">Restaurants</button>
-          <button type="button" data-category="stay" aria-pressed="false">Stays</button>
-          <button type="button" data-category="cottage" aria-pressed="false">Cottages</button>
-          <button type="button" data-category="viewpoint" aria-pressed="false">Viewpoints</button>
-          <button type="button" data-category="petrol" aria-pressed="false">Petrol</button>
-          <button type="button" data-category="ev_charging" aria-pressed="false">EV charging</button>
-          <button type="button" data-category="hospital" aria-pressed="false">Hospitals</button>
-          <button type="button" data-category="pharmacy" aria-pressed="false">Pharmacies</button>
-          <button type="button" data-category="atm" aria-pressed="false">ATMs</button>
-        </div>
-        <label>Within
-          <select name="radius">
-            <option value="2000">2 km</option>
-            <option value="10000" selected>10 km</option>
-            <option value="30000">30 km</option>
-          </select>
-        </label>
-        <label>Name contains <input name="q" maxlength="60" type="search"></label>
-        <fieldset class="filters"><legend>Only show</legend>
-          <label><input type="checkbox" name="open_now" value="1"> Open now</label>
-          <label><input type="checkbox" name="open_24h" value="1"> Open 24 hours</label>
-          <label id="veg-filter" hidden><input type="checkbox" name="veg" value="1"> Vegetarian</label>
-          <small>These use details that few places list, so results are fewer.</small>
-        </fieldset>
-        <button type="submit">Search around map centre</button>
-        <button type="button" id="near-me">Use my location</button>
-      </form>
-      <p id="result-status" role="status"></p>
-      <ol id="results"></ol>
-      <button type="button" id="more" hidden>Show more</button>
-      <button type="button" id="widen" hidden>Search within 30 km</button>
-      <button type="button" id="retry" hidden>Try again</button>
-    </section>
-    <div id="map" role="region" aria-label="Map of results"></div>
-  </main>
-
-  <main id="trips" hidden>
-    <section class="panel" id="signed-out">
-      <form id="auth" novalidate>
-        <h2 id="auth-title">Sign in</h2>
-        <p id="auth-intro" hidden></p>
-        <div class="field" data-field="name"><label for="f-name">Your name</label>
-          <input id="f-name" name="name" maxlength="60" autocomplete="name"><small class="error" id="e-name"></small></div>
-        <div class="field" data-field="email"><label for="f-email">Email</label>
-          <input id="f-email" name="email" type="email" maxlength="254" autocomplete="email"><small class="error" id="e-email"></small></div>
-        <div class="field" data-field="password"><label for="f-password">Password</label>
-          <div class="with-button"><input id="f-password" name="password" type="password" maxlength="200" autocomplete="current-password">
-            <button type="button" id="reveal" aria-controls="f-password" aria-pressed="false">Show</button></div>
-          <small class="error" id="e-password"></small>
-          <div id="strength" hidden><span class="bar" aria-hidden="true"><i></i><i></i><i></i></span><span id="strength-text" aria-live="polite"></span>
-            <small>8 or more characters. A few unrelated words make a strong one.</small></div></div>
-        <button type="submit" id="auth-submit">Sign in</button>
-        <div class="links">
-          <button type="button" class="link" data-mode="signup">Create an account</button>
-          <button type="button" class="link" data-mode="forgot">Forgot password?</button>
-          <button type="button" class="link" data-mode="signin">Back to sign in</button>
-        </div>
-      </form>
-    </section>
-    <div id="signed-in" hidden>
-      <section class="panel">
-        <p>Signed in as <strong id="who"></strong> <button type="button" id="logout">Sign out</button></p>
-        <h2>Your trips</h2>
-        <ul id="trip-list"></ul>
-        <form id="new-trip">
-          <label>Trip name <input name="name" maxlength="120" required></label>
-          <button type="submit">Create trip</button>
-        </form>
-        <form id="join">
-          <label>Invite code <input name="token" maxlength="100" required></label>
-          <button type="submit">Join trip</button>
-        </form>
-        <details id="account">
-          <summary>Account</summary>
-          <form id="change-password">
-            <label>Current password <input name="current" type="password" maxlength="200" autocomplete="current-password" required></label>
-            <label>New password <input name="password" type="password" maxlength="200" autocomplete="new-password" required></label>
-            <small id="change-strength" aria-live="polite"></small>
-            <button type="submit">Change password</button>
-          </form>
-          <button type="button" id="logout-all">Sign out on every device</button>
-          <form id="delete-account">
-            <p>Deleting your account cannot be undone. Shared bills stay, under "Former member".</p>
-            <label>Current password <input name="password" type="password" maxlength="200" autocomplete="current-password" required></label>
-            <button type="submit">Delete my account</button>
-          </form>
-        </details>
-      </section>
-      <section class="panel" id="trip" hidden>
-        <h2 id="trip-name"></h2>
-        <form id="rename">
-          <label>Rename trip <input name="name" maxlength="120" required></label>
-          <button type="submit">Rename</button>
-        </form>
-        <button type="button" id="delete-trip">Delete trip</button>
-        <button type="button" id="leave-trip">Leave trip</button>
-        <h3>People</h3>
-        <ul id="members"></ul>
-        <div id="invite-row">
-          <label>Invite lasts
-            <select id="invite-minutes">
-              <option value="30">30 minutes</option>
-              <option value="2880" selected>2 days</option>
-              <option value="10080">7 days</option>
-            </select>
-          </label>
-          <button type="button" id="invite">Make invite code</button>
-        </div>
-        <output id="invite-code"></output>
-        <form id="guest">
-          <label>Add someone without an account <input name="displayName" maxlength="60" required></label>
-          <button type="submit">Add</button>
-        </form>
-        <h3>Plan</h3>
-        <ul id="items"></ul>
-        <h3>Add an expense</h3>
-        <form id="expense">
-          <label>For <input name="title" maxlength="120" required></label>
-          <label>Amount <input name="amount" inputmode="decimal" required></label>
-          <label>Currency <select name="currency"></select></label>
-          <label id="rate-field" hidden>1 <span id="rate-of"></span> in rupees <input name="rate" inputmode="decimal" maxlength="15"></label>
-          <label>Paid by <select name="paidBy"></select></label>
-          <label>Split
-            <select name="mode">
-              <option value="equal">Equally</option>
-              <option value="shares">By shares</option>
-              <option value="percent">By percent</option>
-              <option value="exact">By exact amounts</option>
-            </select>
-          </label>
-          <fieldset><legend>Between</legend><div id="split-people"></div></fieldset>
-          <button type="submit">Save expense</button>
-        </form>
-        <h3>Expenses</h3>
-        <ul id="expenses"></ul>
-        <h3>Balances</h3>
-        <p><small>All balances are in rupees.</small></p>
-        <ul id="balances"></ul>
-        <h3>Settle up</h3>
-        <ul id="transfers"></ul>
-        <h3>Payments made</h3>
-        <ul id="payments"></ul>
-        <form id="upi">
-          <label>Your UPI id (to be paid) <input name="upi" maxlength="100" placeholder="name@bank" required></label>
-          <button type="submit">Save</button>
-        </form>
-      </section>
+<body class="bg-base-200 text-base-content min-h-dvh">
+  <div id="shell" class="lg:grid lg:grid-cols-[15rem_1fr] min-h-dvh">
+    <aside id="sidebar" class="hidden lg:flex flex-col gap-4 bg-neutral text-neutral-content p-4 sticky top-0 h-dvh">
+      <a href="#/home" class="flex items-center gap-2 text-xl font-bold"><svg class="icon"><use href="/icons.svg#compass"/></svg>Trailmate</a>
+      <nav aria-label="Main"><ul class="menu w-full p-0 gap-1" id="side-menu"></ul></nav>
+      <div class="mt-auto text-sm" id="side-user"></div>
+    </aside>
+    <div class="min-w-0 flex flex-col">
+      <header id="topbar" class="lg:hidden navbar bg-neutral text-neutral-content min-h-14 px-4 justify-between">
+        <a href="#/home" class="flex items-center gap-2 font-bold"><svg class="icon"><use href="/icons.svg#compass"/></svg>Trailmate</a>
+      </header>
+      <main id="view" tabindex="-1" class="flex-1 min-w-0 pb-20 lg:pb-0"></main>
+      <section id="explore" hidden aria-label="Explore map" class="relative h-[calc(100dvh-7.5rem)] lg:h-dvh"></section>
     </div>
-  </main>
-  <script type="module" src="/app.js"></script>
+  </div>
+  <nav id="dock" aria-label="Main" class="dock lg:hidden z-30"></nav>
+  <div id="toasts" class="toast toast-top toast-center z-50" role="status" aria-live="polite"></div>
+  <dialog id="ask" class="modal modal-bottom sm:modal-middle" aria-labelledby="ask-title" aria-describedby="ask-text">
+    <div class="modal-box">
+      <h2 id="ask-title" class="text-lg font-bold"></h2>
+      <p id="ask-text" class="py-3"></p>
+      <form method="dialog" class="modal-action">
+        <button class="btn" value="no">Cancel</button>
+        <button class="btn btn-error" value="yes" id="ask-yes">Yes</button>
+      </form>
+    </div>
+  </dialog>
+  <script type="module" src="/js/main.js"></script>
 </body>
 </html>

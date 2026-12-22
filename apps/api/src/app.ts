@@ -7,6 +7,7 @@ import { account } from "./account";
 import { auth } from "./auth";
 import { discover } from "./discover";
 import { problem, Problem, type Env } from "./http";
+import { me, places } from "./places";
 import { trips } from "./trips";
 
 const origin = process.env.APP_ORIGIN ?? "http://localhost:8787";
@@ -26,8 +27,8 @@ app.use(
       defaultSrc: ["'self'"],
       scriptSrc: ["'self'"],
       styleSrc: ["'self'"],
-      imgSrc: ["'self'", "data:", "blob:", "https://tile.openstreetmap.org"],
-      connectSrc: ["'self'", "https://tile.openstreetmap.org"],
+      imgSrc: ["'self'", "data:", "blob:", "https://tiles.openfreemap.org", "https://tile.openstreetmap.org"],
+      connectSrc: ["'self'", "https://tiles.openfreemap.org", "https://tile.openstreetmap.org"],
       workerSrc: ["'self'", "blob:"],
       objectSrc: ["'none'"],
       baseUri: ["'none'"],
@@ -53,10 +54,13 @@ app.use("/v1/*", async (c, next) => {
 app.route("/v1/auth", auth);
 app.route("/v1/account", account);
 app.route("/v1", discover);
+app.route("/v1", places);
+app.route("/v1/me", me);
 app.route("/v1", trips);
 
 // Map library files served from the installed package, so no third-party scripts run on the page.
 app.get("/vendor/*", serveStatic({ root: "../../node_modules/maplibre-gl/dist", rewriteRequestPath: (p) => p.replace("/vendor", "") }));
+app.get("/icons.svg", serveStatic({ path: "../../node_modules/lucide-static/sprite.svg" }));
 // Without a cache rule browsers guess, and keep old scripts and styles after a release.
 app.get("/*", serveStatic({ root: "./public", onFound: (_path, c) => c.header("cache-control", "no-cache") }));
 

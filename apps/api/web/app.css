@@ -1,0 +1,54 @@
+@import "tailwindcss" source(none);
+@source "../public/index.html";
+@source "../public/js";
+@plugin "daisyui" { themes: false; }
+@plugin "daisyui/theme" {
+  name: "trailmate";
+  default: true;
+  color-scheme: light;
+  --color-base-100: oklch(100% 0 0);
+  --color-base-200: oklch(97% 0.008 200);
+  --color-base-300: oklch(91% 0.012 200);
+  --color-base-content: oklch(24% 0.03 230);
+  --color-primary: oklch(47% 0.09 195);
+  --color-primary-content: oklch(99% 0.01 195);
+  --color-secondary: oklch(55% 0.16 40);
+  --color-secondary-content: oklch(99% 0.01 40);
+  --color-accent: oklch(78% 0.14 75);
+  --color-accent-content: oklch(24% 0.04 75);
+  --color-neutral: oklch(27% 0.035 220);
+  --color-neutral-content: oklch(96% 0.01 220);
+  --color-info: oklch(50% 0.12 240);
+  --color-info-content: oklch(99% 0 0);
+  --color-success: oklch(48% 0.12 150);
+  --color-success-content: oklch(99% 0 0);
+  --color-warning: oklch(75% 0.14 80);
+  --color-warning-content: oklch(24% 0.04 80);
+  --color-error: oklch(50% 0.18 27);
+  --color-error-content: oklch(99% 0 0);
+  /* small corners everywhere: no pill shapes */
+  --radius-selector: 0.25rem;
+  --radius-field: 0.375rem;
+  --radius-box: 0.625rem;
+  --depth: 1;
+}
+
+[hidden] { display: none !important; }
+.icon { width: 1.25rem; height: 1.25rem; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.view { animation: rise 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.stagger > * { animation: rise 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.stagger > :nth-child(2) { animation-delay: 40ms; }
+.stagger > :nth-child(3) { animation-delay: 80ms; }
+.stagger > :nth-child(4) { animation-delay: 120ms; }
+.stagger > :nth-child(n+5) { animation-delay: 160ms; }
+.sheet { animation: slide 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.lift { transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease; }
+.lift:hover { transform: translateY(-2px); box-shadow: 0 10px 24px -14px oklch(30% 0.06 210 / 0.45); border-color: var(--color-primary); }
+.lift:active { transform: translateY(0); }
+.choice[aria-pressed="true"] { border-color: var(--color-primary); background: color-mix(in oklab, var(--color-primary) 10%, white); }
+.hero { background: linear-gradient(145deg, oklch(38% 0.08 210), oklch(52% 0.1 185)); color: white; }
+.voided { text-decoration: line-through; opacity: 0.6; }
+.maplibregl-canvas { outline-offset: -3px; }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+@keyframes slide { from { opacity: 0; transform: translateX(24px); } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

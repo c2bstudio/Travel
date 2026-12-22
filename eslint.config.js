@@ -22,6 +22,6 @@ export default tseslint.config(
   { files: ["scripts/**/*.mjs"], languageOptions: { globals: { process: "readonly", console: "readonly", URL: "readonly" } } },
   {
     files: ["apps/api/public/**/*.js"],
-    languageOptions: { globals: Object.fromEntries(["document", "fetch", "crypto", "confirm", "Intl", "URLSearchParams", "AbortSignal", "FormData", "location", "history", "navigator", "setTimeout"].map((n) => [n, "readonly"])) },
+    languageOptions: { globals: Object.fromEntries(["document", "fetch", "crypto", "confirm", "Intl", "URLSearchParams", "AbortSignal", "FormData", "location", "history", "navigator", "setTimeout", "addEventListener", "localStorage", "URL", "innerWidth"].map((n) => [n, "readonly"])) },
   },
 );

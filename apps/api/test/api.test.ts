@@ -341,6 +341,40 @@ describe("api", () => {
     expect(end.payments).toHaveLength(now.transfers.length);
   });
 
+  it("keeps saved places, reviews and preferences to their owner", async () => {
+    const ann = await user("Ann"), bob = await user("Bob");
+    const send = (cookie: string, method: string, path: string, data?: unknown) =>
+      app.request(`/v1${path}`, { method, headers: { cookie, origin: ORIGIN, ...(data ? { "content-type": "application/json" } : {}) }, body: data ? JSON.stringify(data) : undefined });
+    await pool.query(`INSERT INTO places (osm_id, osm_type, category, name, geom, tags) VALUES (40001, 'n', 'restaurant', 'Fish Shack', ST_SetSRID(ST_MakePoint(71, 11), 4326)::geography,
+      '{"website": "javascript:alert(1)", "phone": "call me", "cuisine": "sea_food"}') ON CONFLICT DO NOTHING`);
+    const id = (await pool.query<{ id: string }>("SELECT id FROM places WHERE osm_id = 40001")).rows[0]!.id;
+    const get = async (path: string, cookie = "") => (await send(cookie, "GET", path)).json() as Promise<Record<string, unknown>>;
+
+    expect(await get(`/places/${id}`)).toMatchObject({ name: "Fish Shack", website: null, phone: null, details: [["Cuisine", "sea food"]], reviewCount: 0 });
+    expect(await get("/places/near?lat=11&lng=71&name=fish%20shack")).toEqual({ id });
+    expect((await send("", "GET", `/places/${randomUUID()}`)).status).toBe(404);
+    for (const path of ["/me/preferences", "/me/saved", "/me/summary", `/me/places/${id}`]) expect((await send("", "GET", path)).status, path).toBe(401);
+
+    const prefs = { traveller: "friends", interests: ["restaurant"], budget: "low", transport: "bike" };
+    expect((await send(ann.cookie, "PUT", "/me/preferences", { ...prefs, role: "admin" })).status).toBe(400);
+    expect((await send(ann.cookie, "PUT", "/me/preferences", prefs)).status).toBe(204);
+    expect((await send(ann.cookie, "PUT", `/me/saved/${id}`)).status).toBe(204);
+    expect((await send(ann.cookie, "PUT", `/me/saved/${randomUUID()}`)).status).toBe(400);
+    expect((await send(ann.cookie, "PUT", `/me/places/${id}/review`, { rating: 9 })).status).toBe(400);
+    expect((await send(ann.cookie, "PUT", `/me/places/${id}/review`, { rating: 4, body: "Good fish" })).status).toBe(204);
+    expect((await send(bob.cookie, "PUT", `/me/places/${id}/review`, { rating: 2 })).status).toBe(204);
+    await send(bob.cookie, "DELETE", `/me/places/${id}/review`); // Bob's own only
+
+    expect(await get("/me/preferences", ann.cookie)).toEqual({ preferences: prefs });
+    expect(await get("/me/preferences", bob.cookie)).toEqual({ preferences: null });
+    expect(await get("/me/saved", bob.cookie)).toEqual({ places: [] });
+    expect(await get(`/me/places/${id}`, ann.cookie)).toEqual({ saved: true, review: { rating: 4, body: "Good fish" } });
+    const shown = await get(`/places/${id}`);
+    expect(shown).toMatchObject({ rating: 4, reviewCount: 1, reviews: [{ author: "Ann", rating: 4, body: "Good fish" }] });
+    expect(JSON.stringify(shown)).not.toContain(ann.email);
+    expect(await get("/me/summary", ann.cookie)).toEqual({ saved: 1, trips: [] });
+  });
+
   it("returns 404 to outsiders on every trip route", async () => {
     const m = members[0]!.id;
     const routes: [string, string, unknown?][] = [

@@ -52,7 +52,7 @@ npm run import:osm
 npm run dev
 ```
 
-Then open http://localhost:8787. New accounts are confirmed, and passwords reset, with links that `npm run dev` prints in its console. The demo covers Discover (OpenStreetMap places for Goa), sign-in, trips with invite codes, and expense splitting. Sign-in scenarios and security levels are in [docs/08-sign-in-scenarios.md](docs/08-sign-in-scenarios.md), and Discover scenarios in [docs/09-discover-scenarios.md](docs/09-discover-scenarios.md). Account and trip scenarios are in [docs/10-accounts-and-trips-scenarios.md](docs/10-accounts-and-trips-scenarios.md). Expense scenarios are in [docs/11-expenses-scenarios.md](docs/11-expenses-scenarios.md).
+Then open http://localhost:8787. New accounts are confirmed, and passwords reset, with links that `npm run dev` prints in its console. The demo covers Discover (OpenStreetMap places for Goa), sign-in, trips with invite codes, and expense splitting. Sign-in scenarios and security levels are in [docs/08-sign-in-scenarios.md](docs/08-sign-in-scenarios.md), and Discover scenarios in [docs/09-discover-scenarios.md](docs/09-discover-scenarios.md). Account and trip scenarios are in [docs/10-accounts-and-trips-scenarios.md](docs/10-accounts-and-trips-scenarios.md). Expense scenarios are in [docs/11-expenses-scenarios.md](docs/11-expenses-scenarios.md). The current screens are described in [docs/12-experience-scenarios.md](docs/12-experience-scenarios.md). The stylesheet is built automatically by `npm run dev`; database changes in `db/migrations` are applied by `npm run db:up`.
 
 ## Run the Android app on a phone
 

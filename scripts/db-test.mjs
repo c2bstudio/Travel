@@ -11,7 +11,8 @@ const name = `tm-dbtest-${process.pid}`;
 const run = (args, input) => spawnSync("docker", args, { encoding: "utf8", input });
 const psql = (db, sql) => run(["exec", "-i", name, "psql", "-U", "postgres", "-d", db, "-v", "ON_ERROR_STOP=1"], sql);
 
-let schema = readFileSync("db/schema.sql", "utf8");
+let schema = ["db/schema.sql", ...readdirSync("db/migrations").sort().map((f) => `db/migrations/${f}`)]
+  .map((f) => readFileSync(f, "utf8")).join("\n");
 if (strip) {
   schema = schema
     .replace(/^CREATE EXTENSION IF NOT EXISTS postgis;\n/m, "")

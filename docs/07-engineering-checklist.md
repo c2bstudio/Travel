@@ -72,3 +72,8 @@ Never pipe a gate into `tail` before `&&`: the pipe hides the failure.
 ## Global rules cross-reference
 
 The project `CLAUDE.md` restates the user's global rules (endpoint order, cookies and tokens, encryption, code quality, pre-push gate, CodeRabbit free-only). If a global rule changes, change it there first, then here.
+
+## Web screens
+- Tailwind only generates class names it can read as separate words: in `h()` specs separate classes with spaces, never dots.
+- A library's plain CSS beats Tailwind utilities (they sit in a cascade layer). Size a map or widget container with properties the library does not set, and check its measured height in the browser.
+- Database changes go in `db/migrations` as files that are safe to run again; `schema.sql` alone never reaches an existing database.

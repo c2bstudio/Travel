@@ -4,7 +4,7 @@ import { $, api, ask, busy, CATEGORIES, day, field, h, icon, loading, select, se
 
 maplibregl.setWorkerUrl("/vendor/maplibre-gl-worker.mjs");
 
-const HOME = { center: [73.8278, 15.4909], zoom: 11 }; // Panaji; the loaded listings cover Goa
+const HOME = { center: [73.8278, 15.4909], zoom: 11 }; // Panaji
 const RADIUS = { walk: "2000", bike: "10000", car: "30000", public: "10000" };
 let map, pin, markers = [], category = null, latest = 0, opened = 0, searched = 0, asked = null;
 let root, panel, detail, list, status, more, filters;
@@ -20,6 +20,7 @@ function build() {
   const box = h("input", { name: "q", type: "search", minLength: 2, maxLength: 80, required: true, placeholder: "Search a place or town", "aria-label": "Search a place or town" });
   const found = h("div flex flex-col gap-1", { "aria-live": "polite" });
   const finder = h("form flex flex-col gap-2", { role: "search", onsubmit: submit(async ({ q }) => {
+    clearTimeout(typing);
     const mine = ++searched;
     found.replaceChildren(loading());
     const { lat, lng } = map.getCenter().wrap();
@@ -33,8 +34,23 @@ function build() {
   }) },
     h("div join w-full", {}, h("label input join-item w-full", {}, icon("search"), box), h("button btn btn-primary join-item", { type: "submit" }, "Search")),
     found);
-  // clearing the box puts the category results back on top
-  box.addEventListener("input", () => { if (!box.value) { searched++; found.replaceChildren(); } });
+  // listings are suggested as you type; the Search button also looks up towns and addresses
+  let typing;
+  box.addEventListener("input", () => {
+    clearTimeout(typing);
+    const mine = ++searched;
+    const q = box.value.trim();
+    if (q.length < 2) return found.replaceChildren();
+    typing = setTimeout(async () => {
+      const { lat, lng } = map.getCenter().wrap();
+      try {
+        const { places } = await api(`/suggest?${new URLSearchParams({ q, lat, lng })}`);
+        if (mine === searched) showFound(found, { places, locations: [], typing: true });
+      } catch {
+        // suggestions are a convenience: the Search button reports problems
+      }
+    }, 250);
+  });
 
   filters = h("form flex flex-col gap-2", { onsubmit: (e) => { e.preventDefault(); run(); }, onchange: () => run() },
     h("div flex flex-wrap gap-3 items-center text-sm", {},
@@ -91,12 +107,12 @@ async function mapClick(e) {
   show(
     header(f.properties["name:latin"] || name, kind, "map-pin"),
     h("div p-4 flex flex-col gap-3", {},
-      h("p text-sm opacity-70", {}, "There is no listing under this name. Full details cover shops, stays and sights in Goa."),
+      h("p text-sm opacity-70", {}, "There is no listing under this name. Full details appear for places in areas that have been loaded."),
       h("div flex gap-2 flex-wrap", {}, directions(lat, lng), h("button btn btn-sm", { type: "button", onclick: () => map.flyTo({ center: [lng, lat], zoom: Math.min(map.getZoom() + 3, 16) }) }, icon("zoom-in"), "Zoom here"))),
   );
 }
 
-function showFound(into, { places, locations, locationsUnavailable }) {
+function showFound(into, { places, locations, locationsUnavailable, typing }) {
   const row = (iconName, name, detail, onclick) =>
     h("button btn btn-ghost h-auto justify-start gap-3 py-2 text-left font-normal", { type: "button", onclick }, icon(iconName, "text-primary"),
       h("span min-w-0", {}, h("span block font-semibold break-words", {}, name), h("span block text-xs opacity-60", {}, detail)));
@@ -104,7 +120,8 @@ function showFound(into, { places, locations, locationsUnavailable }) {
   into.replaceChildren(
     ...(places.length ? [heading("Places"), ...places.map((p) => row(CATEGORIES[p.category]?.[1] ?? "map-pin", p.name, CATEGORIES[p.category]?.[0] ?? "Place", () => { into.replaceChildren(); open(p.id, true); }))] : []),
     ...(locations.length ? [heading("Locations"), ...locations.map((l) => row("map-pin", l.name, l.detail, () => { into.replaceChildren(); goTo(l); }))] : []),
-    ...(!places.length && !locations.length && !locationsUnavailable ? [h("p text-sm px-2", {}, "Nothing matches. Check the spelling or try a nearby town.")] : []),
+    ...(!places.length && !locations.length && !locationsUnavailable && !typing ? [h("p text-sm px-2", {}, "Nothing matches. Check the spelling or try a nearby town.")] : []),
+    ...(typing ? [h("p text-xs opacity-60 px-2", {}, "Press Search to find towns and addresses.")] : []),
     ...(locationsUnavailable ? [h("p text-sm opacity-70 px-2", {}, "Town and address search is busy. Press Search again in a moment.")] : []),
   );
 }
@@ -272,10 +289,11 @@ async function load(offset = 0) {
       markers.push(marker);
       list.append(h("li view", {}, h("button lift w-full text-left border border-base-300 rounded-field p-3 cursor-pointer", { type: "button", onclick: () => open(p.id, true) },
         h("div font-semibold", {}, p.name),
+        p.reviewCount > 0 && h("div flex items-center gap-1 text-xs", {}, stars(p.rating), h("span opacity-70", {}, `${p.rating.toFixed(1)} (${p.reviewCount})`)),
         h("div text-xs opacity-70", {}, p.why),
         p.openNow !== null && h("span badge badge-sm mt-1", { class: p.openNow ? "badge-success" : "badge-error" }, p.openNow ? "Open now" : "Closed now"))));
     }
-    status.textContent = total ? `Showing ${offset + places.length} of ${total === 500 ? "500 or more" : total}` : "Nothing found here. Listings cover Goa: try a wider distance, or press the pin button to go there.";
+    status.textContent = total ? `Showing ${offset + places.length} of ${total === 500 ? "500 or more" : total}` : "No places found here. Try a wider distance or clear a filter. If nothing shows at any distance, this area may not be loaded yet.";
     more.hidden = nextOffset === null;
     more.dataset.offset = String(nextOffset);
   } catch (error) {

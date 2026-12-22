@@ -394,6 +394,27 @@ describe("api", () => {
     expect((await app.request("/v1/search?q=z&lat=0&lng=0")).status).toBe(400);
   });
 
+  it("lists well reviewed places first, poorly reviewed last, and suggests names while typing", async () => {
+    for (const [n, name] of [[60001, "Qrs Near Poor"], [60002, "Qrs Middle Unrated"], [60003, "Qrs Far Good"]] as const) {
+      await pool.query("INSERT INTO places (osm_id, osm_type, category, name, geom) VALUES ($1, 'n', 'viewpoint', $2, ST_SetSRID(ST_MakePoint(73 + ($1::bigint - 60000) * 0.01, 13), 4326)::geography) ON CONFLICT DO NOTHING", [n, name]);
+    }
+    const critic = await user("Critic");
+    const rate = async (osm: number, rating: number) => {
+      const id = (await pool.query<{ id: string }>("SELECT id FROM places WHERE osm_id = $1", [osm])).rows[0]!.id;
+      await pool.query("INSERT INTO reviews (place_id, user_id, rating) SELECT $1, id, $3 FROM users WHERE email = $2", [id, critic.email, rating]);
+    };
+    await rate(60001, 1);
+    await rate(60003, 5);
+    const list = (await (await app.request("/v1/discover?lat=13&lng=73&category=viewpoint")).json()) as { places: { name: string; rating: number | null }[] };
+    expect(list.places.map((p) => [p.name, p.rating])).toEqual([["Qrs Far Good", 5], ["Qrs Middle Unrated", null], ["Qrs Near Poor", 1]]);
+
+    const net = vi.spyOn(globalThis, "fetch");
+    const hints = (await (await app.request("/v1/suggest?q=qrs%20m&lat=13&lng=73")).json()) as { places: { name: string }[] };
+    expect(hints.places.map((p) => p.name)).toEqual(["Qrs Middle Unrated"]);
+    expect(net).not.toHaveBeenCalled(); // typing must never reach the location service
+    net.mockRestore();
+  });
+
   it("returns 404 to outsiders on every trip route", async () => {
     const m = members[0]!.id;
     const routes: [string, string, unknown?][] = [

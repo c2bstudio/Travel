@@ -41,20 +41,29 @@ async function locations(q: string): Promise<Location[] | null> {
   }
 }
 
-export const search = new Hono<Env>().get("/search", perIp("search", 30), async (c) => {
-  const parsed = Query.safeParse(c.req.query());
-  if (!parsed.success) throw new Problem(400, "Type at least two letters");
-  const { q, lat, lng } = parsed.data;
+/** Our own listings by name: those that start with the words first, then the nearest. */
+async function listings({ q, lat, lng }: z.infer<typeof Query>) {
   const escaped = q.replace(/[\\%_]/g, "\\$&");
-  const [places, found] = await Promise.all([
-    // names that start with the words first, then the nearest
-    pool.query(
-      `SELECT id, name, category, ST_Y(geom::geometry) AS lat, ST_X(geom::geometry) AS lng
-         FROM places WHERE name ILIKE $1
-        ORDER BY (name ILIKE $2) DESC, ST_Distance(geom, ST_SetSRID(ST_MakePoint($3, $4), 4326)::geography), id LIMIT 10`,
-      [`%${escaped}%`, `${escaped}%`, lng, lat],
-    ),
-    locations(q),
-  ]);
-  return c.json({ places: places.rows, locations: found ?? [], locationsUnavailable: found === null });
+  const found = await pool.query(
+    `SELECT id, name, category, ST_Y(geom::geometry) AS lat, ST_X(geom::geometry) AS lng
+       FROM places WHERE name ILIKE $1
+      ORDER BY (name ILIKE $2) DESC, ST_Distance(geom, ST_SetSRID(ST_MakePoint($3, $4), 4326)::geography), id LIMIT 10`,
+    [`%${escaped}%`, `${escaped}%`, lng, lat],
+  );
+  return found.rows;
+}
+
+function read(input: Record<string, string | undefined>) {
+  const parsed = Query.safeParse(input);
+  if (!parsed.success) throw new Problem(400, "Type at least two letters");
+  return parsed.data;
+}
+
+export const search = new Hono<Env>()
+  // while typing: our database only. The location service does not allow a request per keystroke.
+  .get("/suggest", perIp("suggest", 180), async (c) => c.json({ places: await listings(read(c.req.query())) }))
+  .get("/search", perIp("search", 30), async (c) => {
+  const query = read(c.req.query());
+  const [places, found] = await Promise.all([listings(query), locations(query.q)]);
+  return c.json({ places, locations: found ?? [], locationsUnavailable: found === null });
 });

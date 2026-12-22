@@ -8,6 +8,7 @@ import { auth } from "./auth";
 import { discover } from "./discover";
 import { problem, Problem, type Env } from "./http";
 import { me, places } from "./places";
+import { search } from "./search";
 import { trips } from "./trips";
 
 const origin = process.env.APP_ORIGIN ?? "http://localhost:8787";
@@ -55,6 +56,7 @@ app.route("/v1/auth", auth);
 app.route("/v1/account", account);
 app.route("/v1", discover);
 app.route("/v1", places);
+app.route("/v1", search);
 app.route("/v1/me", me);
 app.route("/v1", trips);
 

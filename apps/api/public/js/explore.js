@@ -6,7 +6,7 @@ maplibregl.setWorkerUrl("/vendor/maplibre-gl-worker.mjs");
 
 const HOME = { center: [73.8278, 15.4909], zoom: 11 }; // Panaji; the loaded listings cover Goa
 const RADIUS = { walk: "2000", bike: "10000", car: "30000", public: "10000" };
-let map, markers = [], category = null, latest = 0, opened = 0, asked = null;
+let map, pin, markers = [], category = null, latest = 0, opened = 0, searched = 0, asked = null;
 let root, panel, detail, list, status, more, filters;
 
 function build() {
@@ -17,8 +17,26 @@ function build() {
   more = h("button btn btn-sm btn-outline", { type: "button", hidden: true }, "Show more");
   more.addEventListener("click", () => load(Number(more.dataset.offset)));
 
-  filters = h("form flex flex-col gap-2", { onsubmit: (e) => { e.preventDefault(); run(); }, onchange: (e) => { if (e.target.name !== "q") run(); } },
-    h("label input w-full", {}, icon("search"), h("input", { name: "q", type: "search", maxLength: 60, placeholder: "Search by name", "aria-label": "Search by name" })),
+  const box = h("input", { name: "q", type: "search", minLength: 2, maxLength: 80, required: true, placeholder: "Search a place or town", "aria-label": "Search a place or town" });
+  const found = h("div flex flex-col gap-1", { "aria-live": "polite" });
+  const finder = h("form flex flex-col gap-2", { role: "search", onsubmit: submit(async ({ q }) => {
+    const mine = ++searched;
+    found.replaceChildren(loading());
+    const { lat, lng } = map.getCenter().wrap();
+    try {
+      const answer = await api(`/search?${new URLSearchParams({ q, lat, lng })}`);
+      if (mine === searched) showFound(found, answer);
+    } catch (error) {
+      if (mine === searched) found.replaceChildren();
+      throw error;
+    }
+  }) },
+    h("div join w-full", {}, h("label input join-item w-full", {}, icon("search"), box), h("button btn btn-primary join-item", { type: "submit" }, "Search")),
+    found);
+  // clearing the box puts the category results back on top
+  box.addEventListener("input", () => { if (!box.value) { searched++; found.replaceChildren(); } });
+
+  filters = h("form flex flex-col gap-2", { onsubmit: (e) => { e.preventDefault(); run(); }, onchange: () => run() },
     h("div flex flex-wrap gap-3 items-center text-sm", {},
       select({ name: "radius", "aria-label": "Distance", class: "select-sm !w-28" }, [["2000", "2 km"], ["10000", "10 km"], ["30000", "30 km"]], RADIUS[session.prefs?.transport] ?? "10000"),
       h("label flex items-center gap-1", {}, h("input checkbox checkbox-sm", { type: "checkbox", name: "open_now", value: "1" }), "Open now"),
@@ -30,7 +48,7 @@ function build() {
       h("button btn btn-sm choice btn-outline border-base-300 shrink-0", { type: "button", "data-category": key, "aria-pressed": "false", onclick: () => choose(key) }, icon(name, "!w-4 !h-4"), label)));
 
   panel = h("div absolute z-10 bottom-0 inset-x-0 max-h-[55%] lg:inset-y-3 lg:left-3 lg:right-auto lg:w-96 lg:max-h-none overflow-y-auto bg-base-100 rounded-box shadow-xl p-3 flex flex-col gap-3",
-    {}, chips, filters, status, list, more);
+    {}, finder, chips, filters, status, list, more);
   detail = h("div sheet absolute z-20 inset-x-0 bottom-0 max-h-[85%] lg:inset-y-3 lg:right-3 lg:left-auto lg:w-96 lg:max-h-none overflow-y-auto bg-base-100 rounded-box shadow-2xl", { hidden: true, role: "dialog", "aria-label": "Place details" });
   const tools = h("div absolute z-10 top-3 right-3 flex flex-col gap-2", {},
     h("button btn btn-square btn-sm", { type: "button", title: "World view", "aria-label": "World view", onclick: () => map.flyTo({ center: [30, 20], zoom: 1.4 }) }, icon("globe")),
@@ -76,6 +94,28 @@ async function mapClick(e) {
       h("p text-sm opacity-70", {}, "There is no listing under this name. Full details cover shops, stays and sights in Goa."),
       h("div flex gap-2 flex-wrap", {}, directions(lat, lng), h("button btn btn-sm", { type: "button", onclick: () => map.flyTo({ center: [lng, lat], zoom: Math.min(map.getZoom() + 3, 16) }) }, icon("zoom-in"), "Zoom here"))),
   );
+}
+
+function showFound(into, { places, locations, locationsUnavailable }) {
+  const row = (iconName, name, detail, onclick) =>
+    h("button btn btn-ghost h-auto justify-start gap-3 py-2 text-left font-normal", { type: "button", onclick }, icon(iconName, "text-primary"),
+      h("span min-w-0", {}, h("span block font-semibold break-words", {}, name), h("span block text-xs opacity-60", {}, detail)));
+  const heading = (text) => h("h3 text-xs font-bold uppercase opacity-60 px-2 pt-1", {}, text);
+  into.replaceChildren(
+    ...(places.length ? [heading("Places"), ...places.map((p) => row(CATEGORIES[p.category]?.[1] ?? "map-pin", p.name, CATEGORIES[p.category]?.[0] ?? "Place", () => { into.replaceChildren(); open(p.id, true); }))] : []),
+    ...(locations.length ? [heading("Locations"), ...locations.map((l) => row("map-pin", l.name, l.detail, () => { into.replaceChildren(); goTo(l); }))] : []),
+    ...(!places.length && !locations.length && !locationsUnavailable ? [h("p text-sm px-2", {}, "Nothing matches. Check the spelling or try a nearby town.")] : []),
+    ...(locationsUnavailable ? [h("p text-sm opacity-70 px-2", {}, "Town and address search is busy. Press Search again in a moment.")] : []),
+  );
+}
+
+function goTo({ name, lat, lng }) {
+  close();
+  pin?.remove();
+  pin = new maplibregl.Marker({ color: "#c2410c" }).setLngLat([lng, lat]).addTo(map);
+  map.stop(); // an animation already running would otherwise end first and be taken for this one
+  map.once("moveend", () => (category ? run() : (status.textContent = `Showing ${name}. Pick a category to see what is there.`)));
+  map.flyTo({ center: [lng, lat], zoom: 13 });
 }
 
 const directions = (lat, lng) =>
@@ -186,7 +226,10 @@ function reviewSection(id, place, mine, redraw) {
           } }, "Delete")))
     : h("a link link-primary text-sm", { href: "#/signin" }, "Sign in to write a review");
   return h("div flex flex-col gap-3 border-t border-base-300 pt-3", {},
-    h("h3 font-semibold", {}, "Reviews"), form,
+    h("h3 font-semibold", {}, "Reviews"),
+    !place.reviews.length && h("p text-sm opacity-70", {}, "No Trailmate user has reviewed this yet. Reviews start empty and grow as people visit."),
+    h("a link link-primary text-sm", { href: `https://www.google.com/maps/search/?${new URLSearchParams({ api: "1", query: `${place.name} ${place.lat},${place.lng}` })}`, target: "_blank", rel: "noopener noreferrer" }, "See reviews on Google Maps"),
+    form,
     place.reviews.map((r) => h("div text-sm", {}, h("div flex items-center gap-2", {}, h("strong", {}, r.author), stars(r.rating), h("span opacity-60", {}, day(r.at))), r.body && h("p", {}, r.body))));
 }
 
@@ -257,6 +300,7 @@ export function explore(placeId, wanted) {
     // answers still on the way belong to whoever was here before
     opened++;
     latest++;
+    searched++;
     map?.remove();
     markers = [];
     category = null;

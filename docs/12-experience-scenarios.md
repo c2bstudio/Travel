@@ -19,6 +19,8 @@ Wide screens have a side menu; phones have a bottom bar.
 | An account that already has answers | The account's answers are kept | Code review |
 | Guest opens Home, Trips, Saved or Profile | Sent to sign in | Code review |
 | Place with no reviews, hours or phone | Says so, and leaves out the missing actions | Browser |
+| Search a name or a town | Listings by name, plus towns and addresses from OpenStreetMap; choosing a town moves the map there | API test, browser |
+| Location service busy or down | Listings still appear, with a note to try again | API test |
 | Save, unsave, review, change and delete a review | Private to you; reviews show your first name only | API test, browser |
 | Add a place to a trip and day from its details | Appears in that trip's plan | Browser |
 | Select a name on the map with no listing | Name, kind and directions | Browser |
@@ -36,5 +38,6 @@ daisyUI on Tailwind with a small-corner theme, Lucide icons, no emoji. The style
 | Google ratings, reviews and photos | A billed Google Maps key; Trailmate shows its own reviews instead |
 | Listings outside Goa | Import that region (`npm run import:osm -- south,west,north,east`) |
 | Moderating or reporting reviews | Not built; needed before public launch |
+| Location search | Uses the free Nominatim service: the search words are sent to OpenStreetMap, at most one request a second. Replace it before real traffic |
 | Detailed map | Served by OpenFreeMap, a free public service without a guarantee |
 | Phone app | Still the earlier design |

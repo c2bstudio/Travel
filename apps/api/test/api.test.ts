@@ -375,6 +375,25 @@ describe("api", () => {
     expect(await get("/me/summary", ann.cookie)).toEqual({ saved: 1, trips: [] });
   });
 
+  it("finds listings and locations, and still answers when the location service fails", async () => {
+    await pool.query("INSERT INTO places (osm_id, osm_type, category, name, geom) VALUES (50001, 'n', 'stay', 'Zyx 100% Lodge', ST_SetSRID(ST_MakePoint(72, 12), 4326)::geography) ON CONFLICT DO NOTHING");
+    const net = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify([{ display_name: "Zyxville, Goa, India", lat: "15.5", lon: "73.8" }])));
+    const find = async (q: string) => (await app.request(`/v1/search?${new URLSearchParams({ q, lat: "12", lng: "72" })}`)).json() as Promise<{ places: { name: string }[]; locations: object[]; locationsUnavailable: boolean }>;
+
+    const first = await find("zyx 100%");
+    expect(first.places.map((p) => p.name)).toEqual(["Zyx 100% Lodge"]);
+    expect(first.locations).toEqual([{ name: "Zyxville", detail: "Goa, India", lat: 15.5, lng: 73.8 }]);
+    await find("ZYX 100%"); // same words: answered from memory
+    expect(net).toHaveBeenCalledTimes(1);
+    expect(String(net.mock.calls[0]![0])).toMatch(/^https:\/\/nominatim\.openstreetmap\.org\/search\?/);
+
+    resetLimits();
+    net.mockRejectedValue(new Error("offline"));
+    expect(await find("zyx")).toMatchObject({ places: [{ name: "Zyx 100% Lodge" }], locations: [], locationsUnavailable: true });
+    net.mockRestore();
+    expect((await app.request("/v1/search?q=z&lat=0&lng=0")).status).toBe(400);
+  });
+
   it("returns 404 to outsiders on every trip route", async () => {
     const m = members[0]!.id;
     const routes: [string, string, unknown?][] = [

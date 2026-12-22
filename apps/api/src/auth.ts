@@ -106,7 +106,11 @@ export const auth = new Hono<Env>()
     } finally {
       db.release();
     }
-    if (id) await mail.sendVerification(input.email, `${process.env.APP_ORIGIN ?? "http://localhost:8787"}/?verify=${token}`);
+    // not awaited and never rethrown: a mail failure must not make new and registered emails answer differently
+    if (id) {
+      mail.sendVerification(input.email, `${process.env.APP_ORIGIN ?? "http://localhost:8787"}/?verify=${token}`)
+        .catch((e: Error) => console.error(JSON.stringify({ requestId: c.get("requestId"), error: `verification mail: ${e.message}` })));
+    }
     return c.json({ message: "Check your email for a link to finish creating the account" }, 202);
   })
   // Needs the password too, so a link sent for someone else's signup cannot be used by clicking it.

@@ -343,7 +343,9 @@ BEGIN
   IF t IS NULL THEN RETURN NULL; END IF;
   PERFORM pg_advisory_xact_lock(hashtext(t::text));   -- same lock the API takes before adding people
   IF NOT EXISTS (SELECT 1 FROM public.trip_members WHERE trip_id = t AND user_id = auth.uid())
-     AND (SELECT count(*) FROM public.trip_members WHERE trip_id = t) >= 50 THEN RETURN NULL; END IF;
+     AND (SELECT count(*) FROM public.trip_members WHERE trip_id = t) >= 50 THEN
+    RAISE EXCEPTION 'trip is full' USING ERRCODE = 'TM050';
+  END IF;
   INSERT INTO public.trip_members (trip_id, user_id, display_name) VALUES (t, auth.uid(), p_name)
     ON CONFLICT (trip_id, user_id) DO NOTHING;
   IF FOUND THEN UPDATE public.trips SET invite_hash = NULL, invite_expires = NULL WHERE id = t; END IF;

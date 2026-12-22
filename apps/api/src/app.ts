@@ -62,6 +62,7 @@ app.onError((e, c) => {
     return problem(c, e.status, e.message);
   }
   const code = (e as { code?: string }).code ?? "";
+  if (code === "TM050") return problem(c, 409, "A trip can have at most 50 people");
   if (code === "23505") return problem(c, 409, "That already exists");
   if (code === "23503" || code === "23514" || code.startsWith("22")) return problem(c, 400, "Check the values sent");
   console.error(JSON.stringify({ requestId: c.get("requestId"), error: e.message, code }));

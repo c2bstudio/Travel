@@ -24,7 +24,10 @@ function start(password) {
     ready = docker(["exec", name, "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-q"]).status === 0;
     if (!ready) sleep();
   }
-  if (!ready) throw new Error(`database in ${name} did not become ready; see: docker logs ${name}`);
+  if (!ready) {
+    if (!exists) docker(["rm", "-fv", name]); // a half-made database must not be reused
+    throw new Error(`database in ${name} did not become ready`);
+  }
   if (!exists) {
     for (const file of ["db/schema.sql", "db/app-role.sql"]) {
       const r = docker(["exec", "-i", name, "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-q"], readFileSync(file, "utf8"));

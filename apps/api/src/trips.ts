@@ -23,7 +23,7 @@ const Settlement = z.strictObject({ id, from: id, to: id, amount });
 const param = (value: string) => {
   const parsed = id.safeParse(value);
   if (!parsed.success) throw notFound();
-  return parsed.data;
+  return parsed.data.toLowerCase(); // one spelling, so lock keys always match
 };
 
 /** The caller's member row, or 404 so outsiders cannot tell whether a trip exists. */

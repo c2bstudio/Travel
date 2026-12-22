@@ -80,6 +80,14 @@ describe("api", () => {
     expect(members.map((m) => m.name)).toEqual(["A", "B"]);
   });
 
+  it("says a trip is full instead of calling the invite expired", async () => {
+    const full = (await call("/trips", a, "POST", { name: "Big", displayName: "A" })).json.id;
+    await pool.query("INSERT INTO trip_members (trip_id, display_name, role) SELECT $1, 'g' || n, 'guest' FROM generate_series(1, 49) n", [full]);
+    const { token } = (await call(`/trips/${full}/invite`, a, "POST", {})).json;
+    const res = await call("/join", b, "POST", { token, displayName: "B" });
+    expect([res.status, res.json.title]).toEqual([409, "A trip can have at most 50 people"]);
+  });
+
   it("returns 404 to outsiders on every trip route", async () => {
     const m = members[0]!.id;
     const routes: [string, string, unknown?][] = [

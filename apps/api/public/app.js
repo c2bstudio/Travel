@@ -230,12 +230,13 @@ on("#expense", "submit", async (form) => {
     throw new Error("An earlier version of this bill was already saved. Check the list before saving again.", { cause: e });
   }
   expenseId = crypto.randomUUID();
-  form.reset();
-  $("#split-people").replaceChildren();
+  // clear the bill, keep who paid and how it was split for the next one
+  form.elements.title.value = "";
+  form.elements.amount.value = "";
   await openTrip(tripId);
 });
 
-const verifyToken = new URLSearchParams(location.search).get("verify");
+let verifyToken = new URLSearchParams(location.search).get("verify");
 on("#auth", "submit", async (form, submitter) => {
   const { email, password, name } = values(form);
   if (submitter?.value === "signup") {
@@ -244,10 +245,20 @@ on("#auth", "submit", async (form, submitter) => {
     form.reset();
     return say(message);
   }
-  const me = verifyToken
-    ? await api("/auth/verify", "POST", { token: verifyToken, password })
-    : await api("/auth/login", "POST", { email, password });
-  if (verifyToken) history.replaceState(null, "", "/");
+  let me;
+  if (verifyToken) {
+    try {
+      me = await api("/auth/verify", "POST", { token: verifyToken, password });
+    } catch (e) {
+      if (e.status !== 401) throw e;
+      // the link may already have been used: a normal sign-in covers that
+      me = await api("/auth/login", "POST", { email, password }).catch(() => { throw e; });
+    }
+    verifyToken = null;
+    history.replaceState(null, "", "/");
+  } else {
+    me = await api("/auth/login", "POST", { email, password });
+  }
   form.reset();
   await signedIn(me.name);
 });

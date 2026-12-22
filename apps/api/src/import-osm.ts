@@ -35,15 +35,36 @@ const query = `[out:json][timeout:120];(
   nwr["natural"~"^(waterfall|beach)$"]["name"]${box};
 );out center tags;`;
 
-const res = await fetch("https://overpass-api.de/api/interpreter", {
-  method: "POST",
-  headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": "trailmate-demo/0.1" },
-  body: new URLSearchParams({ data: query }),
-  signal: AbortSignal.timeout(150_000),
-});
-if (!res.ok) throw new Error(`Overpass returned ${res.status}; try again later`);
-const { elements, remark } = (await res.json()) as { elements: Element[]; remark?: string };
-if (remark?.includes("error")) throw new Error(`Overpass could not finish: ${remark}`);
+// Public mirrors, tried in order. Only the region and tag filters are sent.
+const SERVERS = [
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+  "https://overpass.private.coffee/api/interpreter",
+];
+
+async function fetchElements(url: string): Promise<Element[]> {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": "trailmate-demo/0.1" },
+    body: new URLSearchParams({ data: query }),
+    signal: AbortSignal.timeout(150_000),
+  });
+  if (!res.ok) throw new Error(`returned ${res.status}`);
+  const { elements, remark } = (await res.json()) as { elements?: Element[]; remark?: string };
+  if (remark?.includes("error") || !Array.isArray(elements)) throw new Error(`could not finish: ${remark ?? "bad response"}`);
+  return elements;
+}
+
+let elements: Element[] | undefined;
+for (const url of SERVERS) {
+  try {
+    elements = await fetchElements(url);
+    break;
+  } catch (error) {
+    console.warn(`${new URL(url).host} ${(error as Error).message}; trying the next server`);
+  }
+}
+if (!elements) throw new Error("no map server answered; try again later");
 
 const rows = elements.flatMap((el) => {
   const tags = el.tags ?? {};

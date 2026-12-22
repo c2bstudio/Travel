@@ -43,7 +43,9 @@ app.use("/v1/*", bodyLimit({ maxSize: 100 * 1024, onError: (c) => problem(c, 413
 // Cookie requests that change data must come from our own pages.
 app.use("/v1/*", async (c, next) => {
   const from = c.req.header("origin");
-  if (c.req.method !== "GET" && c.req.method !== "HEAD" && from !== origin) throw new Problem(403, "Cross-site request blocked");
+  // No Origin and no cookie means a non-browser client (the mobile app): there is nothing a page could ride on.
+  const nonBrowser = !from && !c.req.header("cookie");
+  if (c.req.method !== "GET" && c.req.method !== "HEAD" && from !== origin && !nonBrowser) throw new Problem(403, "Cross-site request blocked");
   await next();
 });
 
@@ -53,7 +55,8 @@ app.route("/v1", trips);
 
 // Map library files served from the installed package, so no third-party scripts run on the page.
 app.get("/vendor/*", serveStatic({ root: "../../node_modules/maplibre-gl/dist", rewriteRequestPath: (p) => p.replace("/vendor", "") }));
-app.get("/*", serveStatic({ root: "./public" }));
+// Without a cache rule browsers guess, and keep old scripts and styles after a release.
+app.get("/*", serveStatic({ root: "./public", onFound: (_path, c) => c.header("cache-control", "no-cache") }));
 
 app.notFound((c) => problem(c, 404, "Not found"));
 app.onError((e, c) => {

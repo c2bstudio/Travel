@@ -2,7 +2,7 @@
 
 Working name. A mobile and web app that ranks the best places on a trip (attractions, food, stays, cottages, petrol, EV charging, hospitals, pharmacies, ATMs), plans the days, works offline, and splits group expenses.
 
-Status: design complete, no application code yet.
+Status: local web demo and a first Android app. Nothing is hosted yet.
 
 MVP scope: web + Android only (iOS deferred). Free-tier MVP costs about $37 in year one; see section 0 of [docs/05-hosting-and-costs.md](docs/05-hosting-and-costs.md).
 
@@ -52,8 +52,24 @@ npm run import:osm
 npm run dev
 ```
 
-Then open http://localhost:8787. New accounts are confirmed with a link that `npm run dev` prints in its console. The demo covers Discover (OpenStreetMap places for Goa), trips with invite codes, and expense splitting.
+Then open http://localhost:8787. New accounts are confirmed, and passwords reset, with links that `npm run dev` prints in its console. The demo covers Discover (OpenStreetMap places for Goa), sign-in, trips with invite codes, and expense splitting. Sign-in scenarios and security levels are in [docs/08-sign-in-scenarios.md](docs/08-sign-in-scenarios.md).
 
-Not in the demo: the Android app, offline maps, Google ratings, passkeys or Google sign-in, email verification, other currencies, and hosting.
+## Run the Android app on a phone
+
+Needs Android SDK Platform Tools ([download](https://developer.android.com/tools/releases/platform-tools)) with `adb` on your PATH. Turn on USB debugging, connect the phone, accept the "Allow USB debugging" prompt on it, keep `npm run dev` running, then:
+
+```powershell
+adb reverse tcp:8787 tcp:8787
+```
+```powershell
+adb reverse tcp:8081 tcp:8081
+```
+```powershell
+npm run android -w @trailmate/mobile
+```
+
+The command installs Expo Go (Expo's test app) if the phone does not have it.
+
+Not built yet: offline maps, Google ratings, passkeys or Google sign-in, other currencies, email delivery and hosting.
 
 Tests that need Docker: `npm run test:api` and `npm run test:db`.

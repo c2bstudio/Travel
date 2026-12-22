@@ -1,4 +1,5 @@
 import * as maplibregl from "/vendor/maplibre-gl.mjs";
+import { passwordProblem, passwordStrength } from "/password.js";
 
 maplibregl.setWorkerUrl("/vendor/maplibre-gl-worker.mjs");
 
@@ -236,17 +237,103 @@ on("#expense", "submit", async (form) => {
   await openTrip(tripId);
 });
 
-let verifyToken = new URLSearchParams(location.search).get("verify");
-on("#auth", "submit", async (form, submitter) => {
-  const { email, password, name } = values(form);
-  if (submitter?.value === "signup") {
-    if (!name.trim()) throw new Error("Add your name to create an account");
-    const { message } = await api("/auth/signup", "POST", { email, password, name });
-    form.reset();
+// ---------- sign in, sign up, password reset ----------
+const linkParams = new URLSearchParams(location.search);
+let verifyToken = linkParams.get("verify");
+let resetToken = linkParams.get("reset");
+if (verifyToken || resetToken) history.replaceState(null, "", "/"); // keep one-time tokens out of history
+
+const MODES = {
+  signin: { title: "Sign in", button: "Sign in", fields: ["email", "password"], links: ["signup", "forgot"] },
+  signup: { title: "Create an account", button: "Create account", fields: ["name", "email", "password"], links: ["signin"], fresh: true },
+  forgot: { title: "Forgot password", button: "Send reset link", fields: ["email"], links: ["signin"], intro: "Enter your email. We will send a link to set a new password." },
+  verify: { title: "Confirm your account", button: "Confirm and sign in", fields: ["email", "password"], links: ["signin"], intro: "Enter the email and password you signed up with." },
+  reset: { title: "Set a new password", button: "Change password", fields: ["password"], links: ["signin"], intro: "This signs you out on every device.", fresh: true },
+};
+let mode = "signin";
+const auth = $("#auth");
+
+function fieldError(name, text) {
+  $(`#e-${name}`).textContent = text;
+  auth.elements[name].setAttribute("aria-invalid", String(Boolean(text)));
+  if (text) auth.elements[name].setAttribute("aria-describedby", `e-${name}`);
+  else auth.elements[name].removeAttribute("aria-describedby");
+}
+
+function drawStrength() {
+  const { password, email, name } = auth.elements;
+  const level = passwordStrength(password.value, email.value, name.value);
+  $("#strength").dataset.level = level;
+  $("#strength-text").textContent = level ? `Strength: ${level}` : "";
+}
+
+function setPasswordVisible(visible) {
+  auth.elements.password.type = visible ? "text" : "password";
+  $("#reveal").textContent = visible ? "Hide" : "Show";
+  $("#reveal").setAttribute("aria-pressed", String(visible));
+}
+
+function setMode(next) {
+  mode = next;
+  const m = MODES[mode];
+  $("#auth-title").textContent = m.title;
+  $("#auth-submit").textContent = m.button;
+  $("#auth-intro").textContent = m.intro ?? "";
+  $("#auth-intro").hidden = !m.intro;
+  for (const box of auth.querySelectorAll(".field")) box.hidden = !m.fields.includes(box.dataset.field);
+  for (const link of auth.querySelectorAll(".link")) link.hidden = !m.links.includes(link.dataset.mode);
+  for (const name of ["name", "email", "password"]) fieldError(name, "");
+  auth.elements.password.value = "";
+  auth.elements.password.autocomplete = m.fresh ? "new-password" : "current-password";
+  setPasswordVisible(false);
+  $("#strength").hidden = !m.fresh;
+  drawStrength();
+  say("");
+}
+auth.querySelectorAll(".link").forEach((b) => b.addEventListener("click", () => {
+  setMode(b.dataset.mode);
+  auth.querySelector(".field:not([hidden]) input").focus();
+}));
+$("#reveal").addEventListener("click", () => setPasswordVisible(auth.elements.password.type === "password"));
+auth.addEventListener("input", (e) => {
+  if (MODES[mode].fields.includes(e.target.name)) fieldError(e.target.name, "");
+  drawStrength();
+});
+
+/** Shows every problem next to its field. For sign-in only "is it filled", so nothing hints at which part is wrong. */
+function formOk({ name, email, password }) {
+  const { fields, fresh } = MODES[mode];
+  const found = {
+    name: name.trim() ? "" : "Enter your name",
+    email: !email.trim() ? "Enter your email" : mode === "signin" || mode === "verify" || auth.elements.email.validity.valid ? "" : "Enter a valid email, like name@example.com",
+    password: !password ? "Enter your password" : fresh ? passwordProblem(password, email, name) : "",
+  };
+  for (const field of fields) fieldError(field, found[field]);
+  const bad = fields.find((field) => found[field]);
+  if (bad) auth.elements[bad].focus();
+  return !bad;
+}
+
+on("#auth", "submit", async () => {
+  const input = values(auth);
+  if (!formOk(input)) return;
+  const { email, password, name } = input;
+  if (mode === "signup" || mode === "forgot") {
+    const { message } = mode === "signup"
+      ? await api("/auth/signup", "POST", { email, password, name })
+      : await api("/auth/forgot", "POST", { email });
+    setMode("signin");
+    return say(message);
+  }
+  if (mode === "reset") {
+    const { message } = await api("/auth/reset", "POST", { token: resetToken, password });
+    resetToken = null;
+    signedOut();
+    setMode("signin");
     return say(message);
   }
   let me;
-  if (verifyToken) {
+  if (mode === "verify") {
     try {
       me = await api("/auth/verify", "POST", { token: verifyToken, password });
     } catch (e) {
@@ -255,11 +342,11 @@ on("#auth", "submit", async (form, submitter) => {
       me = await api("/auth/login", "POST", { email, password }).catch(() => { throw e; });
     }
     verifyToken = null;
-    history.replaceState(null, "", "/");
   } else {
     me = await api("/auth/login", "POST", { email, password });
   }
-  form.reset();
+  auth.reset();
+  setMode("signin");
   await signedIn(me.name);
 });
 $("#logout").addEventListener("click", async () => {
@@ -295,8 +382,7 @@ $("#invite").addEventListener("click", async () => {
   }
 });
 
-api("/auth/me").then((me) => signedIn(me.name)).catch((e) => { if (e.status !== 401) say(e.message); });
-if (verifyToken) {
-  document.querySelector('nav button[data-view="trips"]').click();
-  say("Enter your email and password, then Sign in, to confirm the account");
-}
+setMode(resetToken ? "reset" : verifyToken ? "verify" : "signin");
+if (resetToken || verifyToken) document.querySelector('nav button[data-view="trips"]').click();
+// a reset link must show its form even when this browser is still signed in
+if (!resetToken) api("/auth/me").then((me) => signedIn(me.name)).catch((e) => { if (e.status !== 401) say(e.message); });

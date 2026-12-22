@@ -51,13 +51,25 @@
 
   <main id="trips" hidden>
     <section class="panel" id="signed-out">
-      <form id="auth">
-        <h2>Sign in</h2>
-        <label>Email <input name="email" type="email" autocomplete="email" required></label>
-        <label>Password <input name="password" type="password" minlength="8" autocomplete="current-password" required></label>
-        <label>Your name (new account only) <input name="name" maxlength="60" autocomplete="name"></label>
-        <button type="submit" name="action" value="login">Sign in</button>
-        <button type="submit" name="action" value="signup">Create account</button>
+      <form id="auth" novalidate>
+        <h2 id="auth-title">Sign in</h2>
+        <p id="auth-intro" hidden></p>
+        <div class="field" data-field="name"><label for="f-name">Your name</label>
+          <input id="f-name" name="name" maxlength="60" autocomplete="name"><small class="error" id="e-name"></small></div>
+        <div class="field" data-field="email"><label for="f-email">Email</label>
+          <input id="f-email" name="email" type="email" maxlength="254" autocomplete="email"><small class="error" id="e-email"></small></div>
+        <div class="field" data-field="password"><label for="f-password">Password</label>
+          <div class="with-button"><input id="f-password" name="password" type="password" maxlength="200" autocomplete="current-password">
+            <button type="button" id="reveal" aria-controls="f-password" aria-pressed="false">Show</button></div>
+          <small class="error" id="e-password"></small>
+          <div id="strength" hidden><span class="bar" aria-hidden="true"><i></i><i></i><i></i></span><span id="strength-text" aria-live="polite"></span>
+            <small>8 or more characters. A few unrelated words make a strong one.</small></div></div>
+        <button type="submit" id="auth-submit">Sign in</button>
+        <div class="links">
+          <button type="button" class="link" data-mode="signup">Create an account</button>
+          <button type="button" class="link" data-mode="forgot">Forgot password?</button>
+          <button type="button" class="link" data-mode="signin">Back to sign in</button>
+        </div>
       </form>
     </section>
     <div id="signed-in" hidden>

@@ -27,6 +27,10 @@
     "fast-check": "5.0.1",
     "typescript": "6.0.3",
     "typescript-eslint": "8.76.0",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "plist": "5.0.1"
+  },
+  "overrides": {
+    "plist": "$plist"
   }
 }

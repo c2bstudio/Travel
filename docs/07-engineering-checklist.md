@@ -43,6 +43,12 @@ Each row is a mistake a CodeRabbit review found in Phase 0, or a standing securi
 
 Never pipe a gate into `tail` before `&&`: the pipe hides the failure.
 
+| Save a session token only from sign-in responses, never from any response that happens to have a `token` field | review |
+
+| Static pages send `cache-control: no-cache` (or hashed file names), so a release is not mixed with old files | browser check |
+
+| Create a session only if the checked password is still current (lock the credential row), so a reset cannot be overtaken | API test |
+
 ## Design and docs
 
 - Specs are deterministic: say what happens when an input is missing (payer not in the split), when it is large, and in what order. Test with a property test.

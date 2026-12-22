@@ -39,6 +39,10 @@ Each row is a mistake a CodeRabbit review found in Phase 0, or a standing securi
 | Idempotency keys scoped per user; membership checked per op in a batch | sync tests |
 | Alerts on 401, 403 and 429 spikes, bulk reads, failed logins | observability gate |
 
+| The secret scan covers new, not yet tracked files | `scripts/secret-scan.mjs` |
+
+Never pipe a gate into `tail` before `&&`: the pipe hides the failure.
+
 ## Design and docs
 
 - Specs are deterministic: say what happens when an input is missing (payer not in the split), when it is large, and in what order. Test with a property test.

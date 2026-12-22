@@ -34,3 +34,26 @@ MVP scope: web + Android only (iOS deferred). Free-tier MVP costs about $37 in y
 2. Money is integer minor units, the ledger is append-only, and a database trigger rejects splits that do not add up.
 3. Offline is a first-class feature: regional PMTiles map packs plus a local SQLite POI pack, with an outbox for sync.
 4. Stack: Expo, Next.js, Hono, Postgres + PostGIS, Redis, Cloudflare R2, MapLibre, in a pnpm and Turborepo monorepo.
+
+## Run the local web demo
+
+Needs Node 24 and Docker.
+
+```powershell
+npm ci
+```
+```powershell
+npm run db:up
+```
+```powershell
+npm run import:osm
+```
+```powershell
+npm run dev
+```
+
+Then open http://localhost:8787. New accounts are confirmed with a link that `npm run dev` prints in its console. The demo covers Discover (OpenStreetMap places for Goa), trips with invite codes, and expense splitting.
+
+Not in the demo: the Android app, offline maps, Google ratings, passkeys or Google sign-in, email verification, other currencies, and hosting.
+
+Tests that need Docker: `npm run test:api` and `npm run test:db`.

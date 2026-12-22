@@ -70,6 +70,14 @@ describe("explain", () => {
     const base = { id: "s", rating: 1, reviewCount: 1000 };
     expect(explain({ ...base, spread: 1, photos: 1, firstParty: 1, recency: 0 }, "stay")).toBe("steady reviews · loved by Trailmate users");
     expect(explain({ ...base, spread: 1, photos: 1, firstParty: 0, recency: 0 }, "stay")).toBe("steady reviews · lots of photos");
-    expect(explain({ ...base, recency: 1, spread: 0 }, "attraction")).toBe("recent reviews · nearby");
+    expect(explain({ ...base, recency: 1, spread: 0 }, "attraction")).toBe("recent reviews · 1 from 1000 reviews");
+  });
+});
+
+describe("explain with missing data", () => {
+  it("states only what is known", () => {
+    expect(explain({ id: "h" }, "hospital")).toBe("");
+    expect(explain({ id: "z", photos: 0, recency: 0, spread: 0 }, "attraction")).toBe("");
+    expect(explain({ id: "h", distanceM: 1200 }, "hospital")).toBe("1.2 km away");
   });
 });

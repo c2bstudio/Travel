@@ -1,0 +1,227 @@
+import { randomBytes } from "node:crypto";
+import { Hono } from "hono";
+import { z } from "zod";
+import { simplifyDebts, splitExpense, SplitError, type SplitInput } from "@trailmate/shared";
+import { requireUser, sha256 } from "./auth";
+import { asUser, type Db } from "./db";
+import { body, limit, notFound, Problem, type Env } from "./http";
+
+const id = z.uuid();
+const name = z.string().trim().min(1).max(60);
+const amount = z.number().int().positive().max(1_000_000_000_00);
+const weights = z.record(id, z.number().int().min(0).max(1_000_000)).refine((r) => Object.keys(r).length <= 50);
+
+const Split = z.discriminatedUnion("mode", [
+  z.strictObject({ mode: z.literal("equal"), members: z.array(id).min(1).max(50) }),
+  z.strictObject({ mode: z.literal("shares"), weights }),
+  z.strictObject({ mode: z.literal("percent"), basisPoints: weights }),
+  z.strictObject({ mode: z.literal("exact"), amounts: z.record(id, z.number().int().min(0).max(1_000_000_000_00)).refine((r) => Object.keys(r).length <= 50) }),
+]);
+const Expense = z.strictObject({ id, title: z.string().trim().min(1).max(120), amount, paidBy: id, split: Split });
+const Settlement = z.strictObject({ id, from: id, to: id, amount });
+
+const param = (value: string) => {
+  const parsed = id.safeParse(value);
+  if (!parsed.success) throw notFound();
+  return parsed.data;
+};
+
+/** The caller's member row, or 404 so outsiders cannot tell whether a trip exists. */
+async function membership(db: Db, tripId: string, userId: string) {
+  const found = await db.query<{ id: string; role: string }>("SELECT id, role FROM trip_members WHERE trip_id = $1 AND user_id = $2", [tripId, userId]);
+  if (!found.rows[0]) throw notFound();
+  return found.rows[0];
+}
+
+/** Serialises count-then-insert limits (and ledger writes) within one trip. */
+const lockTrip = (db: Db, tripId: string) => db.query("SELECT pg_advisory_xact_lock(hashtext($1))", [tripId]);
+
+async function owner(db: Db, tripId: string, userId: string) {
+  const me = await membership(db, tripId, userId);
+  if (me.role !== "owner") throw new Problem(403, "Only the trip owner can do that");
+  return me;
+}
+
+export const trips = new Hono<Env>()
+  .use("/trips/*", requireUser)
+  .use("/trips", requireUser)
+  .use("/join", requireUser)
+  .get("/trips", async (c) => {
+    const rows = await asUser(c.get("userId"), async (db) =>
+      (await db.query("SELECT id, name, base_currency AS currency FROM trips ORDER BY created_at DESC LIMIT 50")).rows,
+    );
+    return c.json({ trips: rows });
+  })
+  .post("/trips", async (c) => {
+    const input = await body(c, z.strictObject({ name: z.string().trim().min(1).max(120), displayName: name }));
+    const userId = c.get("userId");
+    limit(`trip-create:${userId}`, 10);
+    const tripId = await asUser(userId, async (db) => {
+      const made = await db.query<{ id: string }>("INSERT INTO trips (owner_id, name) VALUES ($1, $2) RETURNING id", [userId, input.name]);
+      const tid = made.rows[0]!.id;
+      await db.query("INSERT INTO trip_members (trip_id, user_id, display_name, role) VALUES ($1, $2, $3, 'owner')", [tid, userId, input.displayName]);
+      return tid;
+    });
+    return c.json({ id: tripId }, 201);
+  })
+  .get("/trips/:id", async (c) => {
+    const tripId = param(c.req.param("id"));
+    const userId = c.get("userId");
+    const view = await asUser(userId, async (db) => {
+      const me = await membership(db, tripId, userId);
+      const trip = (await db.query("SELECT id, name, base_currency AS currency FROM trips WHERE id = $1", [tripId])).rows[0];
+      const members = (await db.query("SELECT id, display_name AS name, role, upi_id AS upi FROM trip_members WHERE trip_id = $1 ORDER BY joined_at, id LIMIT 100", [tripId])).rows;
+      const items = (await db.query(
+        `SELECT i.id, i.day_index AS day, p.name, p.category FROM trip_items i JOIN places p ON p.id = i.place_id
+          WHERE i.trip_id = $1 ORDER BY i.day_index, i.position, i.created_at LIMIT 200`, [tripId])).rows;
+      const expenses = (await db.query(
+        `SELECT id, title, base_amount_minor AS amount, paid_by AS "paidBy", voided_at IS NOT NULL AS voided
+           FROM expenses WHERE trip_id = $1 ORDER BY created_at DESC LIMIT 100`, [tripId])).rows;
+      const balances = (await db.query<{ member_id: string; net: string }>(
+        "SELECT member_id, net_base_minor AS net FROM member_balances WHERE trip_id = $1", [tripId])).rows;
+      const net: Record<string, number> = Object.fromEntries(balances.map((b) => [b.member_id, Number(b.net)]));
+      return {
+        trip,
+        me: me.id,
+        members,
+        items,
+        expenses: expenses.map((e) => ({ ...e, amount: Number(e.amount) })),
+        balances: net,
+        transfers: simplifyDebts(net),
+      };
+    });
+    return c.json(view);
+  })
+  .post("/trips/:id/invite", async (c) => {
+    const tripId = param(c.req.param("id"));
+    const userId = c.get("userId");
+    const token = randomBytes(24).toString("base64url");
+    await asUser(userId, async (db) => {
+      await owner(db, tripId, userId);
+      await db.query("UPDATE trips SET invite_hash = $2, invite_expires = now() + interval '2 days' WHERE id = $1", [tripId, sha256(token)]);
+    });
+    return c.json({ token }, 201);
+  })
+  .post("/join", async (c) => {
+    const input = await body(c, z.strictObject({ token: z.string().min(10).max(100), displayName: name }));
+    const userId = c.get("userId");
+    limit(`join:${userId}`, 10);
+    const tripId = await asUser(userId, async (db) =>
+      (await db.query<{ t: string | null }>("SELECT join_trip($1, $2) AS t", [sha256(input.token), input.displayName])).rows[0]?.t,
+    );
+    if (!tripId) throw new Problem(404, "That invite link is used or expired");
+    return c.json({ id: tripId });
+  })
+  .post("/trips/:id/guests", async (c) => {
+    const tripId = param(c.req.param("id"));
+    const userId = c.get("userId");
+    const input = await body(c, z.strictObject({ displayName: name }));
+    await asUser(userId, async (db) => {
+      await owner(db, tripId, userId);
+      await lockTrip(db, tripId);
+      const count = await db.query<{ n: string }>("SELECT count(*) AS n FROM trip_members WHERE trip_id = $1", [tripId]);
+      if (Number(count.rows[0]!.n) >= 50) throw new Problem(409, "A trip can have at most 50 people");
+      await db.query("INSERT INTO trip_members (trip_id, display_name, role) VALUES ($1, $2, 'guest')", [tripId, input.displayName]);
+    });
+    return c.body(null, 201);
+  })
+  .put("/trips/:id/upi", async (c) => {
+    const tripId = param(c.req.param("id"));
+    const userId = c.get("userId");
+    const input = await body(c, z.strictObject({ upi: z.string().regex(/^[\w.-]{2,64}@[A-Za-z]{2,32}$/) }));
+    await asUser(userId, async (db) => {
+      await membership(db, tripId, userId);
+      await db.query("SELECT set_my_upi($1, $2)", [tripId, input.upi]);
+    });
+    return c.body(null, 204);
+  })
+  .post("/trips/:id/items", async (c) => {
+    const tripId = param(c.req.param("id"));
+    const userId = c.get("userId");
+    const input = await body(c, z.strictObject({ placeId: id, day: z.number().int().min(0).max(365) }));
+    await asUser(userId, async (db) => {
+      const me = await membership(db, tripId, userId);
+      await lockTrip(db, tripId);
+      const count = await db.query<{ n: string }>("SELECT count(*) AS n FROM trip_items WHERE trip_id = $1", [tripId]);
+      if (Number(count.rows[0]!.n) >= 200) throw new Problem(409, "The itinerary is full");
+      await db.query("INSERT INTO trip_items (trip_id, place_id, day_index, added_by) VALUES ($1, $2, $3, $4)", [tripId, input.placeId, input.day, me.id]);
+    });
+    return c.body(null, 201);
+  })
+  .post("/trips/:id/expenses", async (c) => {
+    const tripId = param(c.req.param("id"));
+    const userId = c.get("userId");
+    const input = await body(c, Expense);
+    // Shares are always computed here; the client never sends them for equal, shares or percent.
+    let shares: Record<string, number>;
+    try {
+      shares = splitExpense(input.amount, input.split as SplitInput, input.paidBy);
+    } catch (e) {
+      if (e instanceof SplitError) throw new Problem(400, e.message);
+      throw e;
+    }
+    const repeated = await asUser(userId, async (db) => {
+      const me = await membership(db, tripId, userId);
+      const made = await db.query(
+        `INSERT INTO expenses (id, trip_id, paid_by, title, currency, amount_minor, base_amount_minor, mode, created_by)
+         SELECT $1, $2, $3, $4, base_currency, $5, $5, $6, $7 FROM trips WHERE id = $2
+         ON CONFLICT (id) DO NOTHING`,
+        [input.id, tripId, input.paidBy, input.title, input.amount, input.split.mode, me.id],
+      );
+      if (!made.rowCount) {
+        // a retry is a success only if it is the very same bill
+        const same = await db.query(
+          `SELECT 1 FROM expenses e WHERE id = $1 AND trip_id = $2 AND amount_minor = $3 AND paid_by = $4 AND title = $5 AND mode = $6
+             AND (SELECT jsonb_object_agg(member_id, share_minor) FROM expense_splits WHERE expense_id = e.id) = $7::jsonb`,
+          [input.id, tripId, input.amount, input.paidBy, input.title, input.split.mode, JSON.stringify(shares)],
+        );
+        if (!same.rowCount) throw new Problem(409, "A different bill was already saved with this id");
+        return true;
+      }
+      await db.query(
+        `INSERT INTO expense_splits (trip_id, expense_id, member_id, share_minor, base_share_minor)
+         SELECT $1, $2, key::uuid, value::bigint, value::bigint FROM jsonb_each_text($3::jsonb)`,
+        [tripId, input.id, JSON.stringify(shares)],
+      );
+      return false;
+    });
+    return c.json({ id: input.id }, repeated ? 200 : 201);
+  })
+  .post("/trips/:id/expenses/:expenseId/void", async (c) => {
+    const tripId = param(c.req.param("id"));
+    const expenseId = param(c.req.param("expenseId"));
+    const userId = c.get("userId");
+    await asUser(userId, async (db) => {
+      const me = await membership(db, tripId, userId);
+      const done = await db.query("UPDATE expenses SET voided_at = now(), voided_by = $3 WHERE id = $1 AND trip_id = $2 AND voided_at IS NULL", [
+        expenseId, tripId, me.id,
+      ]);
+      if (!done.rowCount) throw notFound();
+    });
+    return c.body(null, 204);
+  })
+  .post("/trips/:id/settlements", async (c) => {
+    const tripId = param(c.req.param("id"));
+    const userId = c.get("userId");
+    const input = await body(c, Settlement);
+    if (input.from === input.to) throw new Problem(400, "Pick two different people");
+    await asUser(userId, async (db) => {
+      const me = await membership(db, tripId, userId);
+      if (me.role !== "owner" && me.id !== input.from && me.id !== input.to) {
+        throw new Problem(403, "Only the two people involved or the owner can record this");
+      }
+      const made = await db.query(
+        `INSERT INTO settlements (id, trip_id, from_member, to_member, base_amount_minor)
+         VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING`,
+        [input.id, tripId, input.from, input.to, input.amount],
+      );
+      if (!made.rowCount) {
+        const same = await db.query(
+          "SELECT 1 FROM settlements WHERE id = $1 AND trip_id = $2 AND from_member = $3 AND to_member = $4 AND base_amount_minor = $5",
+          [input.id, tripId, input.from, input.to, input.amount],
+        );
+        if (!same.rowCount) throw new Problem(409, "That payment id is already used");
+      }
+    });
+    return c.body(null, 201);
+  });

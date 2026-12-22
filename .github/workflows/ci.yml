@@ -23,6 +23,7 @@ jobs:
       - run: npm run test
       - run: npm run audit:deps
       - run: npm run scan:secrets
+      - run: npm run test:api
       - run: npm run test:db
         env:
           DB_IMAGE: postgis/postgis:17-3.5

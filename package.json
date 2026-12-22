@@ -3,17 +3,22 @@
   "private": true,
   "type": "module",
   "workspaces": [
-    "packages/*"
+    "packages/*",
+    "apps/*"
   ],
   "scripts": {
     "lint": "eslint .",
-    "typecheck": "npm -w @trailmate/shared run typecheck",
+    "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm -w @trailmate/shared run test",
     "audit:deps": "npm audit --audit-level=high",
     "check": "npm run lint && npm run typecheck && npm run test && npm run audit:deps && npm run scan:secrets",
     "prepare": "node -e \"try{require('child_process').execSync('git config core.hooksPath .githooks',{stdio:'ignore'})}catch{}\"",
     "scan:secrets": "node scripts/secret-scan.mjs",
-    "test:db": "node scripts/db-test.mjs"
+    "test:db": "node scripts/db-test.mjs",
+    "test:api": "node scripts/db.mjs test",
+    "db:up": "node scripts/db.mjs dev",
+    "import:osm": "npm -w @trailmate/api run import:osm",
+    "dev": "npm -w @trailmate/api run dev"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

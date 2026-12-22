@@ -64,11 +64,11 @@ export function score(c: Candidate, cat: Category, categoryMean = 4.0): number {
 }
 
 const PHRASE: Record<Terms, (c: Candidate) => string> = {
-  bayes: (c) => (c.rating !== undefined ? `${c.rating} from ${c.reviewCount ?? 0} reviews` : "typical rating"),
+  bayes: (c) => `${c.rating} from ${c.reviewCount ?? 0} reviews`,
   recency: () => "recent reviews",
   spread: () => "steady reviews",
   photos: () => "lots of photos",
-  distance: (c) => (c.distanceM !== undefined ? `${(c.distanceM / 1000).toFixed(1)} km away` : "nearby"),
+  distance: (c) => `${(c.distanceM! / 1000).toFixed(1)} km away`,
   open: (c) => (c.openNow ? "open now" : "closed now"),
   firstParty: () => "loved by Trailmate users",
 };
@@ -77,8 +77,18 @@ const PHRASE: Record<Terms, (c: Candidate) => string> = {
 export function explain(c: Candidate, cat: Category, categoryMean = 4.0): string {
   const t = termValues(c, cat, categoryMean);
   const w = WEIGHTS[cat];
+  // never state something we do not know: a term with no data gives no reason
+  const known: Record<Terms, boolean> = {
+    bayes: c.rating !== undefined,
+    recency: (c.recency ?? 0) > 0,
+    spread: (c.spread ?? 0) > 0,
+    photos: (c.photos ?? 0) > 0,
+    distance: c.distanceM !== undefined,
+    open: c.openNow !== undefined,
+    firstParty: (c.firstParty ?? 0) > 0,
+  };
   return (Object.keys(w) as Terms[])
-    .filter((k) => w[k] > 0)
+    .filter((k) => w[k] > 0 && known[k])
     .sort((a, b) => w[b] * t[b] - w[a] * t[a] || (a < b ? -1 : 1))
     .slice(0, 2)
     .map((k) => PHRASE[k](c))

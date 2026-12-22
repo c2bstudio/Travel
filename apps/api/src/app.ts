@@ -1,0 +1,69 @@
+import { randomUUID } from "node:crypto";
+import { serveStatic } from "@hono/node-server/serve-static";
+import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { secureHeaders } from "hono/secure-headers";
+import { auth } from "./auth";
+import { discover } from "./discover";
+import { problem, Problem, type Env } from "./http";
+import { trips } from "./trips";
+
+const origin = process.env.APP_ORIGIN ?? "http://localhost:8787";
+
+export const app = new Hono<Env>();
+
+app.use(async (c, next) => {
+  c.set("requestId", randomUUID());
+  await next();
+  c.header("x-request-id", c.get("requestId"));
+  if (c.res.status >= 400) console.warn(JSON.stringify({ requestId: c.get("requestId"), status: c.res.status, method: c.req.method }));
+});
+
+app.use(
+  secureHeaders({
+    contentSecurityPolicy: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'"],
+      styleSrc: ["'self'"],
+      imgSrc: ["'self'", "data:", "blob:", "https://tile.openstreetmap.org"],
+      connectSrc: ["'self'", "https://tile.openstreetmap.org"],
+      workerSrc: ["'self'", "blob:"],
+      objectSrc: ["'none'"],
+      baseUri: ["'none'"],
+      formAction: ["'self'"],
+      frameAncestors: ["'none'"],
+    },
+    strictTransportSecurity: "max-age=31536000; includeSubDomains",
+    referrerPolicy: "strict-origin-when-cross-origin", // the OSM tile server requires a referer
+  }),
+);
+
+app.use("/v1/*", bodyLimit({ maxSize: 100 * 1024, onError: (c) => problem(c, 413, "Request too large") }));
+
+// Cookie requests that change data must come from our own pages.
+app.use("/v1/*", async (c, next) => {
+  const from = c.req.header("origin");
+  if (c.req.method !== "GET" && c.req.method !== "HEAD" && from !== origin) throw new Problem(403, "Cross-site request blocked");
+  await next();
+});
+
+app.route("/v1/auth", auth);
+app.route("/v1", discover);
+app.route("/v1", trips);
+
+// Map library files served from the installed package, so no third-party scripts run on the page.
+app.get("/vendor/*", serveStatic({ root: "../../node_modules/maplibre-gl/dist", rewriteRequestPath: (p) => p.replace("/vendor", "") }));
+app.get("/*", serveStatic({ root: "./public" }));
+
+app.notFound((c) => problem(c, 404, "Not found"));
+app.onError((e, c) => {
+  if (e instanceof Problem) {
+    if (e.retryAfter) c.header("retry-after", String(e.retryAfter));
+    return problem(c, e.status, e.message);
+  }
+  const code = (e as { code?: string }).code ?? "";
+  if (code === "23505") return problem(c, 409, "That already exists");
+  if (code === "23503" || code === "23514" || code.startsWith("22")) return problem(c, 400, "Check the values sent");
+  console.error(JSON.stringify({ requestId: c.get("requestId"), error: e.message, code }));
+  return problem(c, 500, "Something went wrong");
+});

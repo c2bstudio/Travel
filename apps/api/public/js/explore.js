@@ -165,7 +165,7 @@ function goTo({ name, lat, lng }) {
 }
 
 const directions = (lat, lng) =>
-  h("a btn btn-sm btn-primary", { href: `https://www.openstreetmap.org/directions?${new URLSearchParams({ to: `${lat},${lng}` })}`, target: "_blank", rel: "noopener noreferrer" }, icon("navigation"), "Directions");
+  h("a btn btn-sm btn-primary", { href: `https://www.google.com/maps/dir/?${new URLSearchParams({ api: "1", destination: `${lat},${lng}` })}`, target: "_blank", rel: "noopener noreferrer" }, icon("navigation"), "Directions");
 
 const header = (title, sub, id) => {
   const [picture, credit] = id ? photo(id, title, "w-full h-44 !rounded-none") : [null, null];
@@ -332,7 +332,7 @@ async function load(offset = 0) {
       marker.getElement().setAttribute("aria-label", p.name);
       marker.getElement().addEventListener("click", (e) => { e.stopPropagation(); open(p.id, true); });
       markers.push(marker);
-      const [picture, credit] = photo(p.id, p.name, "w-full h-28");
+      const [picture, credit] = photo(p.id, p.name, "w-full h-28", p.photo);
       const add = h("button btn btn-sm btn-square btn-outline border-base-300 shrink-0", { type: "button", "aria-label": `Add ${p.name} to the day plan` }, icon("plus"));
       add.addEventListener("click", () => busy(add, () => plan.add(p.id)));
       list.append(h("li view lift w-56 shrink-0 flex flex-col gap-1 bg-base-100 border border-base-300 rounded-box shadow-lg p-2", {},

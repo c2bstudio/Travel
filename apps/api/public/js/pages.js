@@ -1,5 +1,5 @@
 // Home dashboard, saved places and profile.
-import { api, ask, busy, card, CATEGORIES, empty, field, h, icon, input, loading, money, page, passkeyPrompt, passkeysWork, session, submit, toast } from "./core.js";
+import { api, ask, busy, card, CATEGORIES, empty, field, h, icon, input, loading, money, page, passkeyPrompt, passkeysWork, passwordBox, session, strengthText, submit, toast } from "./core.js";
 import { passwordProblem, passwordStrength } from "/password.js";
 import { photo } from "./photo.js";
 import { tripCard } from "./trips.js";
@@ -67,13 +67,13 @@ function passkeyCard() {
           await draw();
         }) },
           field("Name for this device", input({ name: "name", maxLength: 40, required: true })),
-          field("Your password", input({ name: "password", type: "password", maxLength: 200, autocomplete: "current-password", required: true })),
+          field("Your password", passwordBox(input({ name: "password", type: "password", maxLength: 200, autocomplete: "current-password", required: true }))),
           h("button btn btn-outline", { type: "submit" }, "Add a passkey"))
       : h("p text-sm", {}, "This browser cannot create passkeys."));
 }
 
 export function profile(view, signOut) {
-  const level = h("small", { "aria-live": "polite" });
+  const [level, showStrength] = strengthText();
   const gone = (message) => { signOut(); toast(message, "ok"); };
   view.replaceChildren(page("Profile", session.user,
     card(h("h2 font-semibold", {}, "Travel preferences"),
@@ -84,11 +84,11 @@ export function profile(view, signOut) {
       if (why) throw new Error(why);
       await api("/account/password", "POST", v);
       form.reset();
-      level.textContent = "";
+      showStrength("");
       toast("Password changed. Other devices were signed out.", "ok");
     }) },
-      field("Current password", input({ name: "current", type: "password", maxLength: 200, autocomplete: "current-password", required: true })),
-      field("New password", input({ name: "password", type: "password", maxLength: 200, autocomplete: "new-password", required: true, oninput: (e) => { const s = passwordStrength(e.target.value, "", session.user); level.textContent = s ? `Strength: ${s}` : ""; } })),
+      field("Current password", passwordBox(input({ name: "current", type: "password", maxLength: 200, autocomplete: "current-password", required: true }))),
+      field("New password", passwordBox(input({ name: "password", type: "password", maxLength: 200, autocomplete: "new-password", required: true, oninput: (e) => showStrength(passwordStrength(e.target.value, "", session.user)) }))),
       level,
       h("button btn btn-primary", { type: "submit" }, "Change password"))),
     passkeyCard(),
@@ -107,5 +107,5 @@ export function profile(view, signOut) {
         if (!(await ask("Delete your account for good?", "Your profile, reviews, saved places and trips only you use are deleted.", "Delete my account"))) return;
         await api("/account/delete", "POST", v);
         gone("Your account was deleted");
-      }) }, field("Current password", input({ name: "password", type: "password", maxLength: 200, autocomplete: "current-password", required: true })), h("button btn btn-error", { type: "submit" }, "Delete")))));
+      }) }, field("Current password", passwordBox(input({ name: "password", type: "password", maxLength: 200, autocomplete: "current-password", required: true }))), h("button btn btn-error", { type: "submit" }, "Delete")))));
 }

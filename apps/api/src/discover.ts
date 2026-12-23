@@ -3,6 +3,7 @@ import { z } from "zod";
 import { explain, openAt, rank, WEIGHTS, type Candidate, type Category } from "@trailmate/shared";
 import { pool } from "./db";
 import { perIp, Problem, type Env } from "./http";
+import { PHOTO_FRESH_DAYS } from "./photos";
 
 const flag = z.literal("1").optional();
 
@@ -78,8 +79,13 @@ export const discover = new Hono<Env>().get("/discover", perIp("discover", 60), 
   const ordered = f.sort === "nearest"
     ? items.sort((a, b) => a.distance - b.distance)
     : rank(items, f.category).sort((a, b) => standing(b) - standing(a) || (f.sort === "rating" ? b.reviews - a.reviews : 0));
-  const places = ordered
-    .slice(f.offset, f.offset + f.limit)
+  const shown = ordered.slice(f.offset, f.offset + f.limit);
+  // Photos already looked up go with the list, so those cards need no request of their own.
+  // One query for this page only: the ranking above may read thousands of rows.
+  const known = new Map((await pool.query<{ id: string; photo: unknown }>(
+    "SELECT id, photo FROM places WHERE id = ANY($1::uuid[]) AND photo_checked_at > now() - make_interval(days => $2)",
+    [shown.map((p) => p.id), PHOTO_FRESH_DAYS])).rows.map((r) => [r.id, r.photo]));
+  const places = shown
     .map((p) => ({
       id: p.id,
       name: p.name,
@@ -93,6 +99,7 @@ export const discover = new Hono<Env>().get("/discover", perIp("discover", 60), 
       why: explain(p, f.category),
       rating: p.reviews ? Math.round((p.stars / p.reviews) * 10) / 10 : null,
       reviewCount: p.reviews,
+      photo: known.get(p.id), // left out when not looked up yet; null when there is none
     }));
   const next = f.offset + places.length;
   return c.json({ places, total: items.length, nextOffset: next < items.length ? next : null, attribution: "Map data © OpenStreetMap contributors" });

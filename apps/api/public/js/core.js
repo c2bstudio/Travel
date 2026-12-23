@@ -121,6 +121,31 @@ export const empty = (iconName, title, text, action) =>
 export const page = (title, sub, ...children) =>
   h("div view mx-auto max-w-5xl p-4 lg:p-8 flex flex-col gap-5", {}, h("div", {}, h("h1 text-2xl font-bold", {}, title), sub && h("p opacity-70", {}, sub)), ...children);
 
+/** A password box with an eye button that shows or hides what is typed. */
+export function passwordBox(control) {
+  const reveal = h("button btn btn-square btn-outline border-base-300 join-item", { type: "button", "aria-label": "Show password", title: "Show password", "aria-pressed": "false", onclick: () => {
+    const show = control.type === "password";
+    control.type = show ? "text" : "password";
+    reveal.setAttribute("aria-pressed", String(show));
+    reveal.title = show ? "Hide password" : "Show password";
+    reveal.replaceChildren(icon(show ? "eye-off" : "eye"));
+  } }, icon("eye"));
+  return h("div join w-full", {}, control, reveal);
+}
+
+const STRENGTH_COLOUR = { Weak: "text-error", Good: "text-amber-700", Strong: "text-success" };
+
+/** "Strength: Weak", with the word changing colour as the password improves. */
+export function strengthText() {
+  const word = h("strong transition-colors duration-500");
+  const line = h("small", { "aria-live": "polite", hidden: true }, "Strength: ", word);
+  return [line, (level) => {
+    line.hidden = !level;
+    word.textContent = level;
+    word.className = `transition-colors duration-500 ${STRENGTH_COLOUR[level] ?? ""}`;
+  }];
+}
+
 /** True where the browser can turn the server's passkey options into a real request. */
 export const passkeysWork = () => Boolean(window.PublicKeyCredential?.parseRequestOptionsFromJSON);
 

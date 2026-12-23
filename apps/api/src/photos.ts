@@ -88,9 +88,11 @@ async function find(tags: Record<string, string>, lat: number, lng: number, pick
   return photo;
 }
 
-// shortcut: kept in this process and two lookups at a time. Store the answers in the database before real traffic.
-const cache = new Map<string, Photo | null>();
-const lanes: Promise<unknown>[] = [Promise.resolve(), Promise.resolve()];
+/** How long a stored answer, including "there is no photo", is trusted. */
+export const PHOTO_FRESH_DAYS = 30;
+
+// shortcut: four lookups at a time in this process; a shared queue when there is more than one server.
+const lanes: Promise<unknown>[] = Array.from({ length: 4 }, () => Promise.resolve());
 let turn = 0;
 function queued<T>(work: () => Promise<T>): Promise<T> {
   const lane = turn++ % lanes.length;
@@ -99,21 +101,37 @@ function queued<T>(work: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/** Requests for the same place while it is being looked up share one lookup. */
+const pending = new Map<string, Promise<Photo | null>>();
+
 export const photos = new Hono<Env>().get("/places/:id/photo", perIp("photo", 240), async (c) => {
   const id = z.uuid().safeParse(c.req.param("id"));
   if (!id.success) throw notFound();
-  const hit = cache.get(id.data);
-  if (hit !== undefined) return c.json({ photo: hit });
-  const found = await pool.query<{ tags: Record<string, string>; lat: number; lng: number }>(
-    "SELECT tags, ST_Y(geom::geometry) AS lat, ST_X(geom::geometry) AS lng FROM places WHERE id = $1", [id.data]);
+  const found = await pool.query<{ tags: Record<string, string>; lat: number; lng: number; photo: Photo | null; fresh: boolean | null }>(
+    "SELECT tags, ST_Y(geom::geometry) AS lat, ST_X(geom::geometry) AS lng, photo, photo_checked_at > now() - make_interval(days => $2) AS fresh FROM places WHERE id = $1",
+    [id.data, PHOTO_FRESH_DAYS]);
   const p = found.rows[0];
   if (!p) throw notFound();
-  try {
-    const photo = await queued(() => find(p.tags, p.lat, p.lng, Number.parseInt(id.data.slice(0, 4), 16)));
-    if (cache.size >= 2000) cache.delete(cache.keys().next().value!);
-    cache.set(id.data, photo);
-    return c.json({ photo });
-  } catch {
-    return c.json({ photo: null, unavailable: true }); // not cached: ask again next time
+  if (!p.fresh) {
+    let lookup = pending.get(id.data);
+    if (!lookup) {
+      lookup = queued(() => find(p.tags, p.lat, p.lng, Number.parseInt(id.data.slice(0, 4), 16)))
+        .then(async (photo) => {
+          // a photo that could not be stored is still a photo: show it and look again next time
+          await pool.query("UPDATE places SET photo = $2, photo_checked_at = now() WHERE id = $1", [id.data, photo && JSON.stringify(photo)])
+            .catch((e: Error) => console.error(JSON.stringify({ error: `photo not stored: ${e.message}` })));
+          return photo;
+        })
+        .finally(() => pending.delete(id.data));
+      pending.set(id.data, lookup);
+    }
+    try {
+      p.photo = await lookup;
+    } catch {
+      // not stored: ask again next time, and keep showing the old picture if there was one
+      if (!p.photo) return c.json({ photo: null, unavailable: true });
+    }
   }
+  c.header("cache-control", "private, max-age=86400");
+  return c.json({ photo: p.photo });
 });

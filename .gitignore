@@ -14,3 +14,6 @@ apps/mobile/android/
 apps/mobile/ios/
 .playwright-mcp/
 .cx/
+
+# local test sign-in, never committed
+*.local.txt

@@ -13,7 +13,7 @@ npm run db:up
 npm run dev
 ```
 
-Open http://localhost:8787. Confirmation links for new accounts appear in the `npm run dev` window; no email is sent yet. Places are loaded for Goa and Varkala on this computer. On a fresh copy of the project, run `npm ci` first and `npm run import:osm` after `db:up`. That loads Goa only; for Varkala (test 4) also run `npm run import:osm -- 8.69,76.67,8.81,76.77`.
+Open http://localhost:8787. Confirmation links for new accounts appear in the `npm run dev` window; no email is sent yet. A confirmed test account is in `test-login.local.txt` in the project folder (this computer only, never committed). Places are loaded for Goa and Varkala on this computer. On a fresh copy of the project, run `npm ci` first and `npm run import:osm` after `db:up`. That loads Goa only; for Varkala (test 4) also run `npm run import:osm -- 8.69,76.67,8.81,76.77`.
 
 ## Web
 

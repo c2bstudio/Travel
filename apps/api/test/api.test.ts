@@ -477,6 +477,10 @@ describe("api", () => {
     const good = await (await app.request(`/v1/places/${id}/photo`)).json();
     expect(good).toEqual({ photo: { src: "https://thumb.wikimedia.org/a.jpg", page: "https://commons.wikimedia.org/wiki/File:A.jpg", credit: "Asha", license: "CC BY-SA 4.0", nearby: true } });
     expect(await (await app.request(`/v1/places/${id2}/photo`)).json()).toEqual({ photo: null, unavailable: true });
+    // stored: asked again, it answers without going back to Wikimedia
+    net.mockClear();
+    expect(await (await app.request(`/v1/places/${id}/photo`)).json()).toEqual(good);
+    expect(net).not.toHaveBeenCalled();
     net.mockRestore();
   });
 

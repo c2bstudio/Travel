@@ -1,4 +1,4 @@
-import { api, h, icon, session, toast, busy, field, input, passkeyPrompt, passkeysWork } from "./core.js";
+import { api, h, icon, session, toast, busy, field, input, passkeyPrompt, passkeysWork, passwordBox, strengthText } from "./core.js";
 import { passwordProblem, passwordStrength } from "/password.js";
 
 const MODES = {
@@ -26,8 +26,7 @@ export function authScreen(view, mode, onSignedIn) {
     password: input({ name: "password", type: "password", maxLength: 200, autocomplete: m.fresh ? "new-password" : "current-password" }),
   };
   const errors = Object.fromEntries(Object.keys(controls).map((k) => [k, h("small text-error", { id: `e-${k}` })]));
-  const bar = h("progress progress w-full", { value: 0, max: 3, hidden: true, "aria-hidden": "true" });
-  const strength = h("small", { "aria-live": "polite" });
+  const [strength, showStrength] = strengthText();
 
   const setError = (name, text) => {
     errors[name].textContent = text;
@@ -36,28 +35,16 @@ export function authScreen(view, mode, onSignedIn) {
     if (text) controls[name].setAttribute("aria-describedby", `e-${name}`);
     else controls[name].removeAttribute("aria-describedby");
   };
-  const reveal = h("button btn btn-outline border-base-300 join-item", { type: "button", "aria-pressed": "false", onclick: () => {
-    const show = controls.password.type === "password";
-    controls.password.type = show ? "text" : "password";
-    reveal.textContent = show ? "Hide" : "Show";
-    reveal.setAttribute("aria-pressed", String(show));
-  } }, "Show");
-
   const boxes = {
     name: field("Your name", controls.name),
     email: field("Email", controls.email),
-    password: field("Password", h("div join w-full", {}, controls.password, reveal)),
+    password: field("Password", passwordBox(controls.password)),
   };
   for (const [name, control] of Object.entries(controls)) {
     control.addEventListener("input", () => {
       setError(name, "");
       if (!m.fresh) return;
-      const level = passwordStrength(controls.password.value, controls.email.value, controls.name.value);
-      const at = ["Weak", "Good", "Strong"].indexOf(level) + 1;
-      bar.hidden = !level;
-      bar.value = at;
-      bar.className = `progress w-full ${["", "progress-error", "progress-warning", "progress-success"][at]}`;
-      strength.textContent = level ? `Strength: ${level}` : "";
+      showStrength(passwordStrength(controls.password.value, controls.email.value, controls.name.value));
     });
   }
 
@@ -129,7 +116,7 @@ export function authScreen(view, mode, onSignedIn) {
 
   const form = h("form flex flex-col gap-3", { noValidate: true, onsubmit: (e) => { e.preventDefault(); busy(form, send); } },
     m.fields.map((f) => h("div flex flex-col gap-1", {}, boxes[f], errors[f])),
-    m.fresh && h("div flex flex-col gap-1", {}, bar, strength, h("small opacity-60", {}, "8 or more characters. A few unrelated words make a strong one.")),
+    m.fresh && h("div flex flex-col gap-1", {}, strength, h("small opacity-60", {}, "8 or more characters. A few unrelated words make a strong one.")),
     agreement,
     h("button btn btn-primary", { type: "submit" }, m.button));
 

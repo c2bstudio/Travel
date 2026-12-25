@@ -4,6 +4,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
 import { pool } from "../src/db";
 import { mail } from "../src/mail";
+import { DAILY_CALLS } from "../src/google";
 import { resetLimits } from "../src/http";
 import { purge } from "../src/retention";
 
@@ -400,9 +401,9 @@ describe("api", () => {
     expect(await get("/me/preferences", ann.cookie)).toEqual({ preferences: prefs });
     expect(await get("/me/preferences", bob.cookie)).toEqual({ preferences: null });
     expect(await get("/me/saved", bob.cookie)).toEqual({ places: [] });
-    expect(await get(`/me/places/${id}`, ann.cookie)).toEqual({ saved: true, review: { rating: 4, body: "Good fish" } });
+    expect(await get(`/me/places/${id}`, ann.cookie)).toEqual({ saved: true, review: { id: expect.any(String), rating: 4, body: "Good fish" } });
     const shown = await get(`/places/${id}`);
-    expect(shown).toMatchObject({ rating: 4, reviewCount: 1, reviews: [{ author: "Ann", rating: 4, body: "Good fish" }] });
+    expect(shown).toMatchObject({ rating: 4, reviewCount: 1, stars: [0, 0, 0, 1, 0], reviews: [{ author: "Ann", rating: 4, body: "Good fish" }] });
     expect(JSON.stringify(shown)).not.toContain(ann.email);
     expect(await get("/me/summary", ann.cookie)).toEqual({ saved: 1, trips: [] });
   });
@@ -484,8 +485,33 @@ describe("api", () => {
     net.mockRestore();
   });
 
+  it("shows Google details only to a signed-in person, within the daily allowance", async () => {
+    const id = (await pool.query<{ id: string }>(
+      "INSERT INTO places (osm_id, osm_type, category, name, geom) VALUES (63001, 'n', 'restaurant', 'Cafe', ST_SetSRID(ST_MakePoint(73, 15), 4326)::geography) ON CONFLICT (osm_type, osm_id) DO UPDATE SET google_checked_at = NULL RETURNING id")).rows[0]!.id;
+    expect((await app.request(`/v1/places/${id}/google`)).status).toBe(401);
+    const { cookie } = await user("Gita");
+    const ask = async () => (await app.request(`/v1/places/${id}/google`, { headers: { cookie } })).json();
+    expect(await ask()).toEqual({ status: "off" });
+
+    vi.stubEnv("GOOGLE_PLACES_API_KEY", "test-key");
+    await pool.query("DELETE FROM google_usage");
+    const reply = (value: unknown) => new Response(JSON.stringify(value));
+    const net = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(reply({ places: [{ id: "ChIJabcdefghij" }] }))
+      .mockResolvedValueOnce(reply({ displayName: { text: "Cafe" }, rating: 4.4, userRatingCount: 12, googleMapsUri: "https://elsewhere.example/x" }));
+    expect(await ask()).toMatchObject({ status: "ok", name: "Cafe", rating: 4.4, ratingCount: 12, url: null, reviews: [] });
+    expect(net).toHaveBeenCalledTimes(2);
+
+    await pool.query("UPDATE google_usage SET calls = $1", [DAILY_CALLS]);
+    net.mockClear();
+    expect(await ask()).toEqual({ status: "limit" });
+    expect(net).not.toHaveBeenCalled(); // the id was stored, and nothing paid was asked
+    net.mockRestore();
+    vi.unstubAllEnvs();
+  });
+
   it("asks for a sign-in on every route that is not deliberately public", async () => {
-    const open = ["/healthz", "/v1/discover", "/v1/search", "/v1/suggest", "/v1/places/", "/v1/auth/signup", "/v1/auth/verify", "/v1/auth/login", "/v1/auth/forgot", "/v1/auth/reset", "/v1/auth/passkey"];
+    const open = ["/healthz", "/v1/discover", "/v1/search", "/v1/suggest", "/v1/places/", "/v1/auth/signup", "/v1/auth/verify", "/v1/auth/login", "/v1/auth/forgot", "/v1/auth/reset", "/v1/auth/passkey", "/v1/session-key"];
     const guarded = app.routes.filter((r) => r.method !== "ALL" && r.path.startsWith("/v1/") && !open.some((o) => r.path.startsWith(o)));
     expect(guarded.length).toBeGreaterThan(20);
     for (const route of guarded) {
@@ -517,6 +543,7 @@ describe("api", () => {
     expect(await shown()).toHaveLength(0);
 
     const file = await send(author.cookie, "GET", "/account/export");
+    expect((await send(author.cookie, "POST", "/account/export", {})).status).toBe(200);
     expect(file.headers.get("content-disposition")).toContain("attachment");
     const data = (await file.json()) as { account: { email: string }; reviews: unknown[] };
     expect([data.account.email, data.reviews.length]).toEqual([author.email, 1]);
@@ -597,6 +624,20 @@ describe("api", () => {
     expect((await call(`/trips/${trip}/expenses`, a, "POST", short)).status).toBe(400);
   });
 
+  it("gives members their trips with dates and balances, and nobody else", async () => {
+    const own = await user("O"), outsider = await user("X");
+    const make = (dates: object) => call("/trips", own.cookie, "POST", { name: "Dated", displayName: "Own", ...dates });
+    expect((await make({ startsOn: "2027-01-02" })).status).toBe(400);
+    expect((await make({ startsOn: "2027-01-02", endsOn: "2027-01-01" })).status).toBe(400);
+    const tripId = (await make({ startsOn: "2027-01-02", endsOn: "2027-01-04" })).json.id;
+    const view = await call(`/trips/${tripId}/view`, own.cookie, "POST", {});
+    expect(view.json.trip).toMatchObject({ startsOn: "2027-01-02", endsOn: "2027-01-04" });
+    expect((await call("/trips/view", own.cookie, "POST", {})).json.trips).toEqual([expect.objectContaining({ id: tripId, net: 0 })]);
+    expect((await call("/trips/view", outsider.cookie, "POST", {})).json.trips).toEqual([]);
+    expect((await call(`/trips/${tripId}/view`, outsider.cookie, "POST", {})).status).toBe(404);
+    expect((await call("/trips/view", "", "POST", {})).status).toBe(401);
+  });
+
   it("searches places by distance", async () => {
     await pool.query("INSERT INTO places (osm_id, osm_type, category, name, geom) VALUES (1, 'n', 'hospital', 'Test Hospital', ST_SetSRID(ST_MakePoint(73.83, 15.49), 4326)::geography) ON CONFLICT DO NOTHING");
     const res = await call("/discover?lat=15.49&lng=73.82&category=hospital");
@@ -604,5 +645,20 @@ describe("api", () => {
     expect(res.json.places[0]).toMatchObject({ name: "Test Hospital", openNow: null });
     expect(res.json.places[0].why).toContain("km away");
     expect((await call("/discover?lat=999&lng=0&category=hospital")).status).toBe(400);
+  });
+});
+
+describe("signed-in devices", () => {
+  it("lists your sessions and removes only your own", async () => {
+    const me = await user("devices");
+    const other = await user("stranger");
+    const list = async (cookie: string) => (await call("/account/sessions", cookie)).json.sessions as { id: string; current: boolean; client: string }[];
+    const [mine] = await list(me.cookie);
+    expect(mine).toMatchObject({ current: true, client: "web" });
+    expect((await call(`/account/sessions/${mine!.id}`, other.cookie, "DELETE")).status).toBe(204);
+    expect(await list(me.cookie)).toHaveLength(1);
+    expect((await call("/account/sessions/nonsense", me.cookie, "DELETE")).status).toBe(400);
+    expect((await call(`/account/sessions/${mine!.id}`, me.cookie, "DELETE")).status).toBe(204);
+    expect((await call("/account/sessions", me.cookie)).status).toBe(401);
   });
 });

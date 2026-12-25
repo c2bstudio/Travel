@@ -94,8 +94,8 @@ async function verifyLogin(c: Context<Env>, response: z.infer<typeof Assertion>)
   return { passkeyId: found.id, userId: found.user_id, name: found.name, refused };
 }
 
-const SESSION_PROOF = `INSERT INTO sessions (id_hash, user_id, expires_at)
-     SELECT $1::bytea, user_id, now() + make_interval(days => $3) FROM passkeys WHERE user_id = $2 AND id = $4 FOR SHARE`;
+const SESSION_PROOF = `INSERT INTO sessions (id_hash, user_id, expires_at, client)
+     SELECT $1::bytea, user_id, now() + make_interval(days => $3), $5 FROM passkeys WHERE user_id = $2 AND id = $4 FOR SHARE`;
 
 export const passkeyLogin = new Hono<Env>()
   .post("/options", perIp("passkey-options", 20), async (c) => c.json(await loginOptions(c)))

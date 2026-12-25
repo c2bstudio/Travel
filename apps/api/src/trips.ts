@@ -24,6 +24,11 @@ const Expense = z.strictObject({
 });
 const Settlement = z.strictObject({ id, from: id, to: id, amount });
 
+const day = z.iso.date();
+const NewTrip = z.strictObject({ name: z.string().trim().min(1).max(120), displayName: name, startsOn: day.optional(), endsOn: day.optional() })
+  .refine((t) => (t.startsOn === undefined) === (t.endsOn === undefined), "Give both dates or neither")
+  .refine((t) => !t.startsOn || !t.endsOn || (t.endsOn >= t.startsOn && Date.parse(t.endsOn) - Date.parse(t.startsOn) < 60 * 86_400_000), "A trip can be at most 60 days");
+
 const param = (value: string) => {
   const parsed = id.safeParse(value);
   if (!parsed.success) throw notFound();
@@ -46,6 +51,40 @@ async function owner(db: Db, tripId: string, userId: string) {
   return me;
 }
 
+async function tripView(tripId: string, userId: string) {
+  return asUser(userId, async (db) => {
+    const me = await membership(db, tripId, userId);
+    const trip = (await db.query(`SELECT id, name, base_currency AS currency, to_char(starts_on, 'YYYY-MM-DD') AS "startsOn", to_char(ends_on, 'YYYY-MM-DD') AS "endsOn"
+         FROM trips WHERE id = $1`, [tripId])).rows[0];
+    const members = (await db.query("SELECT id, display_name AS name, role, upi_id AS upi FROM trip_members WHERE trip_id = $1 ORDER BY joined_at, id LIMIT 100", [tripId])).rows;
+    const items = (await db.query(
+      `SELECT i.id, i.day_index AS day, to_char(i.visit_time, 'HH24:MI') AS time, i.place_id AS "placeId",
+              p.name, p.category, ST_Y(p.geom::geometry) AS lat, ST_X(p.geom::geometry) AS lng FROM trip_items i JOIN places p ON p.id = i.place_id
+        WHERE i.trip_id = $1 ORDER BY i.day_index, i.position, i.created_at LIMIT 200`, [tripId])).rows;
+    const expenses = (await db.query(
+      `SELECT e.id, e.title, e.base_amount_minor AS amount, e.paid_by AS "paidBy", e.voided_at IS NOT NULL AS voided,
+              e.currency, e.amount_minor AS "originalAmount", trim_scale(e.fx_rate_to_base)::text AS rate,
+              (SELECT jsonb_object_agg(s.member_id, s.base_share_minor) FROM expense_splits s WHERE s.expense_id = e.id) AS shares
+         FROM expenses e WHERE e.trip_id = $1 ORDER BY e.created_at DESC LIMIT 100`, [tripId])).rows;
+    const payments = (await db.query(
+      `SELECT id, from_member AS "from", to_member AS "to", base_amount_minor AS amount, created_at AS at
+         FROM settlements WHERE trip_id = $1 ORDER BY created_at DESC LIMIT 100`, [tripId])).rows;
+    const balances = (await db.query<{ member_id: string; net: string }>(
+      "SELECT member_id, net_base_minor AS net FROM member_balances WHERE trip_id = $1", [tripId])).rows;
+    const net: Record<string, number> = Object.fromEntries(balances.map((b) => [b.member_id, Number(b.net)]));
+    return {
+      trip,
+      me: me.id,
+      members,
+      items,
+      expenses: expenses.map((e) => ({ ...e, amount: Number(e.amount), originalAmount: Number(e.originalAmount) })),
+      payments: payments.map((p) => ({ ...p, amount: Number(p.amount) })),
+      balances: net,
+      transfers: simplifyDebts(net),
+    };
+  });
+}
+
 export const trips = new Hono<Env>()
   .use("/trips/*", requireUser)
   .use("/trips", requireUser)
@@ -57,51 +96,35 @@ export const trips = new Hono<Env>()
     return c.json({ trips: rows });
   })
   .post("/trips", async (c) => {
-    const input = await body(c, z.strictObject({ name: z.string().trim().min(1).max(120), displayName: name }));
+    const input = await body(c, NewTrip);
     const userId = c.get("userId");
     limit(`trip-create:${userId}`, 10);
     const tripId = await asUser(userId, async (db) => {
-      const made = await db.query<{ id: string }>("INSERT INTO trips (owner_id, name) VALUES ($1, $2) RETURNING id", [userId, input.name]);
+      const made = await db.query<{ id: string }>("INSERT INTO trips (owner_id, name, starts_on, ends_on) VALUES ($1, $2, $3, $4) RETURNING id",
+        [userId, input.name, input.startsOn ?? null, input.endsOn ?? null]);
       const tid = made.rows[0]!.id;
       await db.query("INSERT INTO trip_members (trip_id, user_id, display_name, role) VALUES ($1, $2, $3, 'owner')", [tid, userId, input.displayName]);
       return tid;
     });
     return c.json({ id: tripId }, 201);
   })
-  .get("/trips/:id", async (c) => {
-    const tripId = param(c.req.param("id"));
+  .get("/trips/:id", async (c) => c.json(await tripView(param(c.req.param("id")), c.get("userId"))))
+  // The app reads money and UPI ids here: a POST can carry the encrypted session, so the answer is sealed.
+  .post("/trips/:id/view", async (c) => {
+    await body(c, z.strictObject({}));
+    return c.json(await tripView(param(c.req.param("id")), c.get("userId")));
+  })
+  .post("/trips/view", async (c) => {
+    await body(c, z.strictObject({}));
     const userId = c.get("userId");
-    const view = await asUser(userId, async (db) => {
-      const me = await membership(db, tripId, userId);
-      const trip = (await db.query("SELECT id, name, base_currency AS currency FROM trips WHERE id = $1", [tripId])).rows[0];
-      const members = (await db.query("SELECT id, display_name AS name, role, upi_id AS upi FROM trip_members WHERE trip_id = $1 ORDER BY joined_at, id LIMIT 100", [tripId])).rows;
-      const items = (await db.query(
-        `SELECT i.id, i.day_index AS day, to_char(i.visit_time, 'HH24:MI') AS time, i.place_id AS "placeId",
-                p.name, p.category, ST_Y(p.geom::geometry) AS lat, ST_X(p.geom::geometry) AS lng FROM trip_items i JOIN places p ON p.id = i.place_id
-          WHERE i.trip_id = $1 ORDER BY i.day_index, i.position, i.created_at LIMIT 200`, [tripId])).rows;
-      const expenses = (await db.query(
-        `SELECT e.id, e.title, e.base_amount_minor AS amount, e.paid_by AS "paidBy", e.voided_at IS NOT NULL AS voided,
-                e.currency, e.amount_minor AS "originalAmount", trim_scale(e.fx_rate_to_base)::text AS rate,
-                (SELECT jsonb_object_agg(s.member_id, s.base_share_minor) FROM expense_splits s WHERE s.expense_id = e.id) AS shares
-           FROM expenses e WHERE e.trip_id = $1 ORDER BY e.created_at DESC LIMIT 100`, [tripId])).rows;
-      const payments = (await db.query(
-        `SELECT id, from_member AS "from", to_member AS "to", base_amount_minor AS amount, created_at AS at
-           FROM settlements WHERE trip_id = $1 ORDER BY created_at DESC LIMIT 100`, [tripId])).rows;
-      const balances = (await db.query<{ member_id: string; net: string }>(
-        "SELECT member_id, net_base_minor AS net FROM member_balances WHERE trip_id = $1", [tripId])).rows;
-      const net: Record<string, number> = Object.fromEntries(balances.map((b) => [b.member_id, Number(b.net)]));
-      return {
-        trip,
-        me: me.id,
-        members,
-        items,
-        expenses: expenses.map((e) => ({ ...e, amount: Number(e.amount), originalAmount: Number(e.originalAmount) })),
-        payments: payments.map((p) => ({ ...p, amount: Number(p.amount) })),
-        balances: net,
-        transfers: simplifyDebts(net),
-      };
-    });
-    return c.json(view);
+    const rows = await asUser(userId, async (db) =>
+      (await db.query<{ net: string }>(
+        `SELECT t.id, t.name, t.base_currency AS currency, to_char(t.starts_on, 'YYYY-MM-DD') AS "startsOn", to_char(t.ends_on, 'YYYY-MM-DD') AS "endsOn",
+                COALESCE(b.net_base_minor, 0) AS net
+           FROM trip_members m JOIN trips t ON t.id = m.trip_id LEFT JOIN member_balances b ON b.trip_id = m.trip_id AND b.member_id = m.id
+          WHERE m.user_id = $1 ORDER BY t.created_at DESC LIMIT 50`, [userId])).rows,
+    );
+    return c.json({ trips: rows.map((r) => ({ ...r, net: Number(r.net) })) });
   })
   .post("/trips/:id/invite", async (c) => {
     const tripId = param(c.req.param("id"));

@@ -83,3 +83,19 @@ The project `CLAUDE.md` restates the user's global rules (endpoint order, cookie
 - Offline paths must be tried by restarting the app with no connection straight after signing in, and after signing out and in. Both found data that was never stored or was wiped.
 - `npm run dev` does not apply migrations: after adding one, run `npm run db:up` before testing in the browser (tests build their own database, so they pass either way).
 - A free outside service can be overloaded or move its files to a new host: keep a second source, do not cache failures, and try the real call once before trusting a mocked test.
+
+## Phone builds
+- `localhost` on a phone is the phone. Test over Wi-Fi with `npm run dev:lan` and `npm run apk`, or over USB with `adb reverse tcp:8787 tcp:8787`. Try the exact way the tester will before calling a build ready.
+- A debug APK runs the bundle saved in `android/app/src/main/assets`, and Gradle does not rewrite it. Always build with `npm run apk`.
+- Android reads inline (`data:`) images only as base64. Look at every new icon on a device.
+- Each phase ships its server part and its screens together, and is signed off only when both work on a device.
+- A screen that replaces another keeps every action the old one had: list them before deleting it ("Add to trip" was lost once).
+- "Which of these is mine" is decided by id, never by matching the content.
+- A request that a button depends on shows its failure with a retry; a button that just stays grey tells nobody anything.
+- This computer cannot run the Gradle daemon and the emulator comfortably together: run `gradlew --stop` after building. Timeouts seen while it is loaded are checked again without the emulator before being treated as bugs.
+- A client must treat a success with an empty body (201, 204) as success. Press every button that writes on a device: type checks cannot see this.
+- Turning a protection off asks for the proof again, even inside the unlocked window.
+- An id that guards a write against being repeated is derived from what the person saw, or saved on the phone. Kept in screen memory it is lost on reopen, and dropping it after the reply is not enough when the refresh can still show the old state.
+- Say what format a stored file has by its name or a version field, never by guessing from its first bytes: encrypted data can start with any byte.
+- Load a native view library one way only. An `import` in one file and a `require` of the package in another load two copies, and the app crashes with "two views with the same name". Type checks do not see it: open every changed screen on a device.
+- A catch around format detection must not cover the read itself: a failed read taken as "other format" or "empty" lets the next write destroy the data.

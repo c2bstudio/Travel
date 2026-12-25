@@ -3,7 +3,7 @@ import pg from "pg";
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error("DATABASE_URL is not set");
 
-export const pool = new pg.Pool({ connectionString: url, max: 10, connectionTimeoutMillis: 3000, statement_timeout: 5000 });
+export const pool = new pg.Pool({ connectionString: url, max: 10, connectionTimeoutMillis: 8000, idleTimeoutMillis: 10 * 60_000, statement_timeout: 5000 });
 pool.on("error", (e) => console.error("idle database connection failed:", e.message));
 
 export type Db = pg.PoolClient;

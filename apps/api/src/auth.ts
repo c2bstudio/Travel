@@ -11,10 +11,10 @@ import { mail } from "./mail";
 const derive = promisify(argon2);
 const PARAMS = { memory: 19456, passes: 2, parallelism: 1, tagLength: 32 }; // OWASP argon2id minimum
 const SESSION_DAYS = 7;
-const IDLE = "24 hours";
+export const IDLE = "24 hours";
 export const COOKIE = "__Host-sid";
-const PASSWORD_PROOF = `INSERT INTO sessions (id_hash, user_id, expires_at)
-     SELECT $1::bytea, user_id, now() + make_interval(days => $3) FROM user_credentials
+const PASSWORD_PROOF = `INSERT INTO sessions (id_hash, user_id, expires_at, client)
+     SELECT $1::bytea, user_id, now() + make_interval(days => $3), $5 FROM user_credentials
       WHERE user_id = $2 AND password_hash = $4 FOR SHARE`;
 
 export const sha256 = (s: string) => createHash("sha256").update(s).digest();
@@ -49,7 +49,7 @@ export async function startSession(c: Context<Env>, userId: string, insert: stri
   const token = randomBytes(32).toString("base64url");
   // The row lock makes a reset or removal running at the same moment either finish first (no session)
   // or wait and then delete this session.
-  const made = await pool.query(insert, [sha256(token), userId, SESSION_DAYS, proof]);
+  const made = await pool.query(insert, [sha256(token), userId, SESSION_DAYS, proof, wantsToken(c) ? "phone" : "web"]);
   if (!made.rowCount) throw refused;
   if (wantsToken(c)) return { token };
   setCookie(c, COOKIE, token, { httpOnly: true, secure: true, sameSite: "Lax", path: "/", maxAge: SESSION_DAYS * 86400 });

@@ -1,0 +1,61 @@
+// Settling up [22]. Money moves in a UPI app; here it is only asked for and recorded.
+import type { NativeStackScreenProps } from "@react-navigation/native-stack";
+import * as Crypto from "expo-crypto";
+import { Alert, Linking, Share, Text, View } from "react-native";
+import { paymentSeed, upiLink, uuidFrom } from "@trailmate/shared";
+import { api } from "./api";
+import type { AppRoutes } from "./places";
+import { money, nameOf, useTrip, type TripView } from "./trip-data";
+import { Page } from "./TripGate";
+import { Button, s, useAction } from "./ui";
+
+export function Settle({ navigation, route }: NativeStackScreenProps<AppRoutes, "Settle">) {
+  const { id } = route.params;
+  const { data, error, reload } = useTrip(id);
+  const { busy, message, setMessage, run } = useAction();
+  const trip = data?.trip;
+
+  const markPaid = (t: TripView["transfers"][number], words: string) =>
+    Alert.alert("Record as paid?", `${words}. Do this only once the money has arrived.`, [
+      { text: "Not yet", style: "cancel" },
+      { text: "Paid", onPress: () => void run(async () => {
+        // the id comes from what is on screen, so a retry, a reopened screen or a second phone records it once
+        // shortcut: the list holds the newest 100 payments; page it before a trip can have more
+        const same = trip?.payments.find((p) => p.from === t.from && p.to === t.to && p.amount === t.amount);
+        const seen = paymentSeed(id, t, same?.id);
+        const paymentId = uuidFrom(await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, seen));
+        await api(`/trips/${id}/settlements`, "POST", { id: paymentId, ...t });
+        await reload();
+      }) },
+    ]);
+
+  return (
+    <Page title="Settle up" onBack={() => navigation.goBack()} loading={!trip} error={error} onRetry={() => void reload()}>
+      {trip ? (
+        <>
+          <Text accessibilityRole="header" style={s.title}>
+            {trip.transfers.length === 0 ? "Everyone is even" : trip.transfers.length === 1 ? "One payment and everyone is even" : `${trip.transfers.length} payments and everyone is even`}
+          </Text>
+          {error || message ? <Text accessibilityLiveRegion="polite" style={s.message}>{message || error}</Text> : null}
+          {trip.transfers.map((t) => {
+            const to = trip.members.find((m) => m.id === t.to);
+            const words = `${nameOf(trip, t.from)} ${t.from === trip.me ? "pay" : "pays"} ${t.to === trip.me ? "you" : nameOf(trip, t.to)} ${money(t.amount)}`;
+            const link = t.from === trip.me && to?.upi ? upiLink(to.upi, to.name, t.amount) : null;
+            const involved = t.from === trip.me || t.to === trip.me;
+            const owner = trip.members.find((m) => m.id === trip.me)?.role === "owner";
+            return (
+              <View key={`${t.from}:${t.to}`} style={s.section}>
+                <Text style={s.heading}>{words}</Text>
+                <Text style={s.muted}>{to?.upi ? `To ${to.upi}` : t.to === trip.me ? "Add your UPI id under People" : `${to?.name ?? "They"} has not added a UPI id`}</Text>
+                {link ? <Button title="Pay with a UPI app" primary onPress={() => void Linking.openURL(link).catch(() => setMessage("No UPI app was found on this phone"))} /> : null}
+                {t.to === trip.me ? <Button title="Send a request" primary onPress={() => void Share.share({ message: `${trip.trip.name}: please pay me ${money(t.amount)}.${to?.upi ? ` My UPI id is ${to.upi}.` : ""}` })} /> : null}
+                {involved || owner ? <Button title="Mark as paid" disabled={busy} onPress={() => markPaid(t, words)} /> : null}
+              </View>
+            );
+          })}
+          <Text style={s.muted}>Money moves in your UPI app. Trailmate only records it.</Text>
+        </>
+      ) : null}
+    </Page>
+  );
+}

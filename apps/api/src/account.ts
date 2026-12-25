@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { deleteCookie } from "hono/cookie";
 import { z } from "zod";
 import { passwordProblem } from "../public/password.js";
-import { COOKIE, hashPassword, requireUser, sessionToken, sha256, verifyPassword } from "./auth";
+import { COOKIE, hashPassword, IDLE, requireUser, sessionToken, sha256, verifyPassword } from "./auth";
 import { inTransaction, pool } from "./db";
 import { body, limit, Problem, type Env } from "./http";
 
@@ -44,8 +44,24 @@ export const account = new Hono<Env>()
     deleteCookie(c, COOKIE, { path: "/", secure: true });
     return c.body(null, 204);
   })
+  .get("/sessions", async (c) => {
+    const found = await pool.query(
+      `SELECT id, client, last_seen_at AS "lastSeenAt", id_hash = $3 AS current FROM sessions
+        WHERE user_id = $1 AND expires_at > now() AND last_seen_at > now() - $2::interval ORDER BY last_seen_at DESC LIMIT 50`,
+      [c.get("userId"), IDLE, sha256(sessionToken(c)!)],
+    );
+    return c.json({ sessions: found.rows });
+  })
+  // only your own rows match, and removing one that is already gone is not an error
+  .delete("/sessions/:id", async (c) => {
+    const id = z.uuid().safeParse(c.req.param("id"));
+    if (!id.success) throw new Problem(400, "Check the values sent");
+    await pool.query("DELETE FROM sessions WHERE id = $1 AND user_id = $2", [id.data, c.get("userId")]);
+    return c.body(null, 204);
+  })
   // Everything kept about the person, in one file they can keep. Other people's details are left out.
-  .get("/export", async (c) => {
+  // The phone asks with a POST, so the answer can be sealed.
+  .on(["GET", "POST"], "/export", async (c) => {
     const userId = c.get("userId");
     limit(`export:${userId}`, 5, 60 * 60_000);
     const rows = async (sql: string) => (await pool.query(sql, [userId])).rows;

@@ -50,7 +50,9 @@ export const places = new Hono<Env>()
     const p = found.rows[0];
     if (!p) throw notFound();
     const t = p.tags;
-    const summary = await pool.query<{ rating: string | null; count: string }>("SELECT round(avg(rating), 1) AS rating, count(*) FROM visible_reviews WHERE place_id = $1", [id]);
+    const given = await pool.query<{ rating: number; count: number }>("SELECT rating, count(*)::int AS count FROM visible_reviews WHERE place_id = $1 GROUP BY rating", [id]);
+    const stars = [1, 2, 3, 4, 5].map((n) => given.rows.find((row) => row.rating === n)?.count ?? 0); // how many gave 1, 2 … 5
+    const reviewCount = stars.reduce((sum, n) => sum + n, 0);
     // only a first name is shown beside a review
     const reviews = await pool.query(
       `SELECT r.id, split_part(u.name, ' ', 1) AS author, r.rating, r.body, r.created_at AS at
@@ -77,8 +79,9 @@ export const places = new Hono<Env>()
         Rooms: clip(t.rooms, 6),
         Operator: clip(t.operator ?? t.brand, 80),
       }).filter((entry): entry is [string, string] => entry[1] !== null),
-      rating: summary.rows[0]!.rating === null ? null : Number(summary.rows[0]!.rating),
-      reviewCount: Number(summary.rows[0]!.count),
+      rating: reviewCount ? Math.round((stars.reduce((sum, n, i) => sum + n * (i + 1), 0) / reviewCount) * 10) / 10 : null,
+      reviewCount,
+      stars,
       reviews: reviews.rows,
     });
   });
@@ -134,7 +137,7 @@ export const me = new Hono<Env>()
     const row = await asUser(c.get("userId"), async (db) =>
       (await db.query(
         `SELECT EXISTS (SELECT 1 FROM saved_places WHERE user_id = $1 AND place_id = $2) AS saved,
-                (SELECT jsonb_build_object('rating', rating, 'body', COALESCE(body, '')) FROM reviews WHERE user_id = $1 AND place_id = $2) AS review`,
+                (SELECT jsonb_build_object('id', id, 'rating', rating, 'body', COALESCE(body, '')) FROM reviews WHERE user_id = $1 AND place_id = $2) AS review`,
         [c.get("userId"), id])).rows[0]);
     return c.json(row);
   })

@@ -83,3 +83,61 @@ The project `CLAUDE.md` restates the user's global rules (endpoint order, cookie
 - Offline paths must be tried by restarting the app with no connection straight after signing in, and after signing out and in. Both found data that was never stored or was wiped.
 - `npm run dev` does not apply migrations: after adding one, run `npm run db:up` before testing in the browser (tests build their own database, so they pass either way).
 - A free outside service can be overloaded or move its files to a new host: keep a second source, do not cache failures, and try the real call once before trusting a mocked test.
+
+## Phone builds
+- `localhost` on a phone is the phone. Test over Wi-Fi with `npm run dev:lan` and `npm run apk`, or over USB with `adb reverse tcp:8787 tcp:8787`. Try the exact way the tester will before calling a build ready.
+- A debug APK runs the bundle saved in `android/app/src/main/assets`, and Gradle does not rewrite it. Always build with `npm run apk`.
+- Android reads inline (`data:`) images only as base64. Look at every new icon on a device.
+- Each phase ships its server part and its screens together, and is signed off only when both work on a device.
+- A screen that replaces another keeps every action the old one had: list them before deleting it ("Add to trip" was lost once).
+- "Which of these is mine" is decided by id, never by matching the content.
+- A request that a button depends on shows its failure with a retry; a button that just stays grey tells nobody anything.
+- This computer cannot run the Gradle daemon and the emulator comfortably together: run `gradlew --stop` after building. Timeouts seen while it is loaded are checked again without the emulator before being treated as bugs.
+- A client must treat a success with an empty body (201, 204) as success. Press every button that writes on a device: type checks cannot see this.
+- Turning a protection off asks for the proof again, even inside the unlocked window.
+- An id that guards a write against being repeated is derived from what the person saw, or saved on the phone. Kept in screen memory it is lost on reopen, and dropping it after the reply is not enough when the refresh can still show the old state.
+- Say what format a stored file has by its name or a version field, never by guessing from its first bytes: encrypted data can start with any byte.
+- Load a native view library one way only. An `import` in one file and a `require` of the package in another load two copies, and the app crashes with "two views with the same name". Type checks do not see it: open every changed screen on a device.
+- A catch around format detection must not cover the read itself: a failed read taken as "other format" or "empty" lets the next write destroy the data.
+- A new password is typed twice. A single hidden field turns one typo into a locked account.
+- "Sign out everywhere" reads as a fault right after a password change: offer "sign out other devices" and say this one stays.
+- An app lock is asked at app launch and after time away, not only before some screens.
+- Every state a button can set has its opposite on the same screen (add and remove, set dates and change them).
+- A correct total that people cannot trace looks wrong: show what it is made of.
+- Every account or security change goes through `audited()` or `audit()` in the same transaction: action names, never values. An action on an unknown email must not add a query of its own, or timing shows which emails exist.
+- A new table gets `created_at`, `updated_at` and the `zz_touch` trigger (`npm run test:db` checks). Append-only triggers must run before it.
+- Soft delete (trips, stops, reviews, saved places): a restrictive row rule hides deleted rows from the signed-in role. A query on the service connection, a view or a SECURITY DEFINER function must filter `deleted_at IS NULL` itself.
+
+## From the review of the web app and early phone work
+- A change that follows a password check holds the credential row and compares the checked hash again. A reset may have happened in between.
+- What recovery removes, it removes in the order that catches a sign-in under way: the things that let someone in (passkeys) first, then the sessions.
+- Every "at most N" is counted under a lock held until the insert. Look for all of them when one is found.
+- A cache or draft kept on a device or in a page is tied to the account by id, changes hands before the new token is saved, and a request that began under the old account writes nothing.
+- A state that others caused (hidden by reports) is stored. Do not work it out from rows that a cascade can delete.
+- A form locks its inputs while it saves; read `FormData` before locking, a disabled input is left out.
+- A screen marks something as seen only while it is still open.
+
+## From the review of the Android app
+- A rule that a later migration tightens is replayed with it: apply all files in one transaction.
+- Two paths take the row lock and the advisory lock in one order, and use `FOR NO KEY UPDATE` when rows that reference the locked one are inserted meanwhile.
+- A test that must fail without a fix is run once with the fix removed. Keep no copies inside `db/migrations`: every file there is applied.
+- Never identify "the last one like this" from a list that is cut off at N.
+- A notice is cleared only when the person acknowledges it, and the list is read when it is shown.
+- Every screen lies behind the app lock, first-run screens included. Signing out also closes open dialogs.
+- A dialog service queues questions and answers every caller once.
+- A check that focuses a field runs after the form is unlocked.
+- A new sensitive write is added to the sealed routes, and answers with a body.
+
+
+## From the second review of the Android app
+- What is queued is dropped only on an answer from its own route. No session key, an unreadable answer or a refusal in the clear keeps it.
+- Every attempt at a write, retries inside a helper too, checks that the account that started it is still signed in. A sign-in that was left stores nothing.
+- A missing key is never read as "nothing saved": say what was lost.
+- A renamed read address still finds the copy saved under the old one, and a screen copes with the fields that copy lacks.
+- A response with balances or UPI ids is read through a sealed route, also when the screen wants only names.
+- "Zero net" is not "nothing to pay": payments between pairs can remain.
+- A check before an await does not cover it. Ask again inside the step that writes, and store one sign-in at a time.
+- Results of the last search are cleared when the words change, not when the next answer arrives.
+- A copy saved before a rule changed is not offered for action under the new rule.
+- Whatever deletes a notice (signing out) first says that it has not been read, with no names or sums where it shows over the app lock.
+- The last check before a replacement and the replacement run without an await between them.

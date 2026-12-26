@@ -2,10 +2,10 @@ import type { Context, MiddlewareHandler } from "hono";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import type { z } from "zod";
 
-export type Env = { Variables: { requestId: string; userId: string } };
+export type Env = { Variables: { requestId: string; userId: string; sealed?: { data: unknown } } };
 
 export class Problem extends Error {
-  constructor(readonly status: 400 | 401 | 403 | 404 | 409 | 413 | 429, message: string, readonly retryAfter?: number) {
+  constructor(readonly status: 400 | 401 | 403 | 404 | 409 | 413 | 429, message: string, readonly retryAfter?: number, readonly type = "about:blank") {
     super(message);
   }
 }
@@ -13,15 +13,16 @@ export class Problem extends Error {
 export const notFound = () => new Problem(404, "Not found");
 
 /** RFC 7807 body. Only messages we wrote reach the client. */
-export function problem(c: Context<Env>, status: number, title: string) {
-  return c.body(JSON.stringify({ type: "about:blank", title, status, requestId: c.get("requestId") }), status as 400, {
+export function problem(c: Context<Env>, status: number, title: string, type = "about:blank") {
+  return c.body(JSON.stringify({ type, title, status, requestId: c.get("requestId") }), status as 400, {
     "content-type": "application/problem+json",
   });
 }
 
 export async function body<S extends z.ZodType>(c: Context<Env>, schema: S): Promise<z.infer<S>> {
-  if (!c.req.header("content-type")?.startsWith("application/json")) throw new Problem(400, "Send JSON");
-  const parsed = schema.safeParse(await c.req.json().catch(() => undefined));
+  const sealed = c.get("sealed"); // already opened by the envelope middleware
+  if (!sealed && !c.req.header("content-type")?.startsWith("application/json")) throw new Problem(400, "Send JSON");
+  const parsed = schema.safeParse(sealed ? sealed.data : await c.req.json().catch(() => undefined));
   if (!parsed.success) throw new Problem(400, "Check the form values");
   return parsed.data;
 }

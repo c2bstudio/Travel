@@ -92,28 +92,33 @@ export function ask(title, text, yes) {
 
 /** Runs one action: blocks double presses and shows what went wrong. */
 export async function busy(control, action) {
-  const buttons = control.tagName === "FORM" ? [...control.querySelectorAll("button")] : [control];
+  const form = control.tagName === "FORM";
+  const buttons = form ? [...control.querySelectorAll("button")] : [control];
   if (buttons.some((b) => b.disabled)) return;
-  buttons.forEach((b) => (b.disabled = true));
+  // inputs wait too: what is typed while saving would be wiped when the form empties
+  const locked = form ? [...control.querySelectorAll("button, input, select, textarea")].filter((el) => !el.disabled) : buttons;
+  locked.forEach((b) => (b.disabled = true));
   try {
     await action();
   } catch (e) {
     toast(e.message, "bad");
   } finally {
-    buttons.forEach((b) => (b.disabled = false));
+    locked.forEach((b) => (b.disabled = false));
+    if (form) control.querySelector('[aria-invalid="true"]')?.focus(); // a locked field could not take the focus
   }
 }
 
 export const submit = (action) => (e) => {
   e.preventDefault();
   const form = e.currentTarget;
-  return busy(form, () => action(Object.fromEntries(new FormData(form)), form));
+  const values = Object.fromEntries(new FormData(form));
+  return busy(form, () => action(values, form));
 };
 
 export const field = (label, control) => h("label flex flex-col gap-1 text-sm", {}, h("span opacity-70", {}, label), control);
 export const input = (props) => h("input input w-full", props);
 export const select = (props, options, chosen) =>
-  h("select select w-full", props, options.map(([value, label]) => h("option", { value, selected: String(value) === String(chosen) }, label)));
+  h("select select w-full", props, options.map(([value, label]) => h("option", { value, selected: String(value) === String(chosen), defaultSelected: String(value) === String(chosen) }, label)));
 export const card = (...children) => h("section card bg-base-100 border border-base-300", {}, h("div card-body gap-3", {}, ...children));
 export const loading = () => h("div flex justify-center p-10", {}, h("span loading loading-spinner loading-lg text-primary", { "aria-label": "Loading" }));
 export const empty = (iconName, title, text, action) =>

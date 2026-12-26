@@ -30,17 +30,23 @@ export const tripCard = (t) =>
       h("p text-sm opacity-70", {}, `${t.people} ${t.people === 1 ? "person" : "people"}, ${t.stops} ${t.stops === 1 ? "stop" : "stops"}`),
       h("p text-sm", { class: t.balance < 0 ? "text-error" : t.balance > 0 ? "text-success" : "opacity-70" }, balanceText(t.balance, "You"))));
 
-const balanceText = (n, who) => (n === 0 ? `${who === "You" ? "You are" : `${who} is`} settled` : n > 0 ? `${who === "You" ? "You are" : `${who} is`} owed ${money(n)}` : `${who} ${who === "You" ? "owe" : "owes"} ${money(-n)}`);
+const balanceText = (n, who) => (n === 0 ? `${who === "You" ? "You are" : `${who} is`} net zero` : n > 0 ? `${who === "You" ? "You are" : `${who} is`} owed ${money(n)}` : `${who} ${who === "You" ? "owe" : "owes"} ${money(-n)}`);
 
 const drafts = new Map(); // half-typed bill per trip, so a redraw or tab switch keeps it
+const paying = new Map(); // id of a payment being recorded, kept across redraws so trying again records it once
+/** Half-typed bills belong to whoever typed them. */
+export const forgetDrafts = () => { drafts.clear(); paying.clear(); };
 const newDraft = () => ({ id: crypto.randomUUID(), title: "", amount: "", currency: "INR", rate: "", paidBy: null, mode: "equal", off: new Set(), values: {} });
 
 export async function tripPage(view, id, tab, mine) {
   view.replaceChildren(loading());
   let t;
+  let latest = 0;
   const draw = async () => {
-    t = await api(`/trips/${id}`);
-    if (mine()) return;
+    const asked = ++latest;
+    const got = await api(`/trips/${id}`);
+    if (mine() || asked !== latest) return; // the page moved on, or a newer answer is coming
+    t = got;
     paint();
   };
   const change = (control, path, method, data, done) =>
@@ -181,10 +187,14 @@ export async function tripPage(view, id, tab, mine) {
           const n = t.balances[m.id] ?? 0;
           return h("li", { class: n < 0 ? "text-error" : n > 0 ? "text-success" : "" }, balanceText(n, m.name));
         }))),
-      card(h("h2 font-semibold", {}, "Settle up"), t.transfers.length ? h("ul flex flex-col gap-2", {}, t.transfers.map((x) => {
+      card(h("h2 font-semibold", {}, "Settle up"), t.transfers.length ? h("p text-sm", {}, `${money(t.transfers.reduce((sum, x) => sum + x.amount, 0))} still to pay`) : null, t.transfers.length ? h("ul flex flex-col gap-2", {}, t.transfers.map((x) => {
         const upi = t.members.find((m) => m.id === x.to)?.upi;
-        const settlementId = crypto.randomUUID(); // same id on retry, so a double tap records once
-        return h("li flex gap-2 items-center flex-wrap", {}, h("span flex-1", {}, `${who(x.from)} pays ${who(x.to)} ${money(x.amount)}`),
+        // one id for this payment as shown: it changes only once a newer payment appears
+        const seen = [id, x.from, x.to, x.amount, t.payments[0]?.id].join(":");
+        if (!paying.has(seen)) paying.set(seen, crypto.randomUUID());
+        const settlementId = paying.get(seen);
+        return h("li flex gap-2 items-center flex-wrap", {}, h("span flex-1", {}, `${who(x.from)} pays ${who(x.to)} ${money(x.amount)}`,
+          h("ul text-xs opacity-60", {}, (t.breakdown[`${x.from}:${x.to}`] ?? []).map((l) => h("li", {}, `${l.title}: ${l.amount < 0 ? "less " : ""}${money(Math.abs(l.amount))}`)))),
           upi && h("a btn btn-sm btn-outline", { href: `upi://pay?${new URLSearchParams({ pa: upi, am: (x.amount / 100).toFixed(2), cu: "INR", tn: "Trailmate" })}` }, "Pay by UPI"),
           h("button btn btn-sm btn-primary", { type: "button", onclick: (e) => change(e.currentTarget, "/settlements", "POST", { id: settlementId, from: x.from, to: x.to, amount: x.amount }, "Payment recorded") }, "Mark as paid"));
       })) : empty("party-popper", "Everyone is settled", "Nothing to pay right now.")),

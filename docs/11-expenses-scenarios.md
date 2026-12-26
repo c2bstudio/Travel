@@ -10,7 +10,8 @@
 | The same bill sent twice (double tap, retry) | Saved once | API test |
 | Same id with different content | "A different bill was already saved with this id" | API test |
 | Wrong bill | Void it: it stays crossed out and leaves the balances | API test, browser |
-| Who owes whom | At most one payment fewer than the number of people | Unit tests |
+| Who owes whom | Each person pays whoever paid for their share; only bills between the same two people are set off | Unit and API tests |
+| Each payment shows its bills | The bills, and money already paid, add up to the amount | Unit and API tests |
 | Mark as paid | Listed under "Payments made" with the date | API test, browser |
 | Five people, 30 mixed bills, one voided, then settle | Every balance is exactly zero | API test |
 | Pay by UPI | A link appears when the person being paid saved a UPI id | **Not tested** (needs a phone with a UPI app) |

@@ -364,6 +364,8 @@ function locate() {
 }
 
 let shownFor; // rebuild after sign-in or sign-out, so no one sees another person's buttons
+/** Two accounts can share a name, so a change of account is told, not guessed from it. */
+export const forgetExplore = () => (shownFor = undefined);
 export function explore(placeId, wanted) {
   $("#explore").hidden = false;
   if (!map || shownFor !== session.user) {

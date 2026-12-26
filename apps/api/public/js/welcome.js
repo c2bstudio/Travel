@@ -43,11 +43,12 @@ export function welcome(view, { redo = false } = {}) {
     const done = { ...answers };
     stored("setItem", "tm-welcomed", "1");
     if (session.user) {
+      const here = location.hash;
       try {
         await api("/me/preferences", "PUT", done);
         session.prefs = done;
         toast("Your preferences are saved", "ok");
-        location.hash = "#/home";
+        if (location.hash === here) location.hash = "#/home"; // they may have gone elsewhere while it saved
       } catch (e) {
         toast(e.message, "bad");
       }

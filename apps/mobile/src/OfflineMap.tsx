@@ -1,25 +1,29 @@
 // The map, and saving an area of it to the phone so it works without a connection.
 // Needs a build of the app: the map library is native code, which Expo Go does not carry.
 import { Camera, Map, Marker, OfflineManager, type MapRef } from "@maplibre/maplibre-react-native";
+import { useNavigation } from "@react-navigation/native";
+import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Linking, ScrollView, Text, View } from "react-native";
-import { api, cached } from "./api";
-import { dropPlaces, keepPlaces, savedPlaces } from "./outbox";
-import { Button, colors, Field, s, useAction } from "./ui";
+import { Linking, ScrollView, Text, View } from "react-native";
+import { ask } from "./Dialog";
+import { api, flush, readSealed } from "./api";
+import { tellRefused } from "./refused";
+import { metres, type Saved } from "./Emergency";
+import { dropPlaces, keepPlaces, savedPlaces, waiting } from "./outbox";
+import type { AppRoutes } from "./places";
+import { Button, colors, Field, Row, s, useAction } from "./ui";
 
 const STYLE = "https://tiles.openfreemap.org/styles/liberty";
 const PANAJI: [number, number] = [73.8278, 15.4909];
 
 type Stop = { id: string; name: string; lat: number; lng: number };
 type Area = { id: string; name: string; percentage: number; bytes: number };
-type Saved = { id: string; name: string; kind: string; lat: number; lng: number; phone: string | null; hours: string | null };
 
-// what is worth having with no signal. The first four are the Emergency list.
+// what is worth having with no signal
 const KINDS = ["hospital", "pharmacy", "petrol", "atm", "attraction", "restaurant", "stay", "viewpoint"];
-const URGENT = KINDS.slice(0, 4);
+const at = ([lng, lat]: [number, number]) => ({ lat, lng });
 
-/** Kilometres, near enough for sorting what is around you. */
-const km = (a: { lat: number; lng: number }, [lng, lat]: [number, number]) => Math.hypot(a.lat - lat, (a.lng - lng) * Math.cos((lat * Math.PI) / 180)) * 111.2;
+export const areaCount = async () => (await OfflineManager.getPacks()).length;
 
 export function OfflineMap({ tripId }: { tripId?: string }) {
   const map = useRef<MapRef>(null);
@@ -28,7 +32,8 @@ export function OfflineMap({ tripId }: { tripId?: string }) {
   const { busy, message, setMessage, run } = useAction();
   const [places, setPlaces] = useState<Saved[]>([]);
   const [query, setQuery] = useState("");
-  const [urgent, setUrgent] = useState(false);
+  const [unsent, setUnsent] = useState(0);
+  const navigation = useNavigation<NativeStackNavigationProp<AppRoutes>>();
   const [centre, setCentre] = useState<[number, number]>(PANAJI);
 
   const list = useCallback(async () => {
@@ -39,12 +44,21 @@ export function OfflineMap({ tripId }: { tripId?: string }) {
     })));
   }, []);
 
+  // a download started before this screen opened reports to nobody here, so ask while one is unfinished
+  useEffect(() => {
+    if (!areas.some((a) => a.percentage < 100)) return;
+    const next = setTimeout(() => void list().catch(() => setAreas((same) => [...same])), 2000); // a failed look is tried again
+    return () => clearTimeout(next);
+  }, [areas, list]);
+
   useEffect(() => {
     run(async () => {
       await list();
       setPlaces(await savedPlaces<Saved>());
+      // the map opens even when the waiting bills cannot be read; they stay on the phone
+      await waiting().then((q) => setUnsent(q.length), () => setMessage("The bills waiting on this phone could not be read"));
       try {
-        setStops(tripId ? (await cached<{ items: Stop[] }>(`/trips/${tripId}`)).data.items : []);
+        setStops(tripId ? (await readSealed<{ items: Stop[] }>(`/trips/${tripId}/view`)).data.items : []);
       } catch (e) {
         setStops([]); // the map and saved areas still work without the trip's stops
         throw e;
@@ -59,7 +73,7 @@ export function OfflineMap({ tripId }: { tripId?: string }) {
     const bounds = await map.current.getBounds();
     const [west, south, east, north] = bounds;
     const middle: [number, number] = [(west + east) / 2, (south + north) / 2];
-    const radius = Math.round(Math.min(50_000, Math.max(1_000, km({ lat: north, lng: east }, middle) * 1000)));
+    const radius = Math.round(Math.min(50_000, Math.max(1_000, metres({ lat: north, lng: east }, at(middle)))));
     const found = new globalThis.Map(places.map((p) => [p.id, p]));
     for (const kind of KINDS) {
       const got = await api<{ places: Omit<Saved, "kind">[] }>(`/discover?lat=${middle[1]}&lng=${middle[0]}&radius=${radius}&category=${kind}&sort=nearest&limit=50`);
@@ -79,7 +93,7 @@ export function OfflineMap({ tripId }: { tripId?: string }) {
   });
 
   const remove = (area: Area) =>
-    Alert.alert("Remove this area?", area.name, [
+    ask("Remove this area?", area.name, [
       { text: "Keep", style: "cancel" },
       { text: "Remove", style: "destructive", onPress: () => run(async () => {
         await OfflineManager.deletePack(area.id);
@@ -90,12 +104,18 @@ export function OfflineMap({ tripId }: { tripId?: string }) {
 
   const first = stops?.[0];
   const wanted = query.trim().toLowerCase();
-  const shown = urgent || wanted
-    ? places.filter((p) => (!urgent || URGENT.includes(p.kind)) && p.name.toLowerCase().includes(wanted)).sort((a, b) => km(a, centre) - km(b, centre)).slice(0, 15)
-    : [];
+  const shown = wanted ? places.filter((p) => p.name.toLowerCase().includes(wanted)).sort((a, b) => metres(a, at(centre)) - metres(b, at(centre))).slice(0, 15) : [];
+  const sendNow = () => run(async () => {
+    const refused = await flush();
+    const left = (await waiting()).length;
+    setUnsent(left);
+    setMessage(left ? "Still no connection. They are kept on this phone." : refused.length ? "" : "Sent.");
+    void tellRefused();
+  });
+  const resume = (area: Area) => run(async () => { await (await OfflineManager.getPack(area.id)).resume(); await list(); });
   const look = async () => {
-    const at = await map.current?.getCenter().catch(() => undefined);
-    if (at) setCentre(at);
+    const middle = await map.current?.getCenter().catch(() => undefined);
+    if (middle) setCentre(middle);
   };
   return (
     <View style={{ flex: 1 }}>
@@ -104,34 +124,35 @@ export function OfflineMap({ tripId }: { tripId?: string }) {
           <Camera initialViewState={{ center: first ? [first.lng, first.lat] : PANAJI, zoom: 12 }} />
           {stops.map((stop, i) => (
             <Marker key={stop.id} id={stop.id} lngLat={[stop.lng, stop.lat]}>
-              <View accessibilityLabel={stop.name} style={{ backgroundColor: colors.accent, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 }}>
+              <View accessibilityLabel={stop.name} style={{ backgroundColor: colors.violet, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 4 }}>
                 <Text style={s.onFill}>{i + 1}</Text>
               </View>
             </Marker>
           ))}
         </Map>
       ) : <View style={{ flex: 1 }} />}
-      <ScrollView style={{ maxHeight: 300 }} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
-        <Button title="Save this area for offline" primary disabled={busy} onPress={save} />
+      <ScrollView style={{ maxHeight: 340 }} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
+        {unsent ? <Row icon="send" tone={colors.yellow} title={`${unsent} ${unsent === 1 ? "bill" : "bills"} waiting to send`} action="Send now" onPress={sendNow} /> : null}
+        <Row icon="siren" tone={colors.pink} title="Emergency" sub="112, hospital, fuel, cash" onPress={() => navigation.navigate("Emergency")} />
+        <Button title="Save the area on screen" icon="download" primary disabled={busy} onPress={save} />
         <Text accessibilityLiveRegion="polite" style={s.message}>{message}</Text>
-        {places.length ? (
-          <>
-            <Field label="Search saved places (works offline)" value={query} onChangeText={setQuery} maxLength={60} />
-            <Button title="Emergency: hospital, pharmacy, fuel, cash" selected={urgent} onPress={() => setUrgent((on) => !on)} />
-          </>
-        ) : null}
-        {(urgent || wanted) && !shown.length ? <Text style={s.muted}>Nothing saved matches</Text> : null}
-        {shown.map((p) => (
-          <View key={p.id} style={s.row}>
-            <Text style={[s.text, { flex: 1 }]}>{p.name}: {p.kind}, {km(p, centre).toFixed(1)} km{p.hours ? `, ${p.hours}` : ""}</Text>
-            {p.phone ? <Button title="Call" label={`Call ${p.name}`} onPress={() => void Linking.openURL(`tel:${p.phone!.replace(/[^\d+]/g, "")}`).catch(() => setMessage(`Dial ${p.phone}`))} /> : null}
+        <Text accessibilityRole="header" style={s.heading}>Saved areas</Text>
+        {areas.length ? null : <Text style={s.muted}>None yet. Move the map to where you are going and save it.</Text>}
+        {areas.map((a) => (
+          <View key={a.id} style={{ gap: 8 }}>
+            <Row icon="map" tone={colors.tangerine} title={a.name} sub={a.percentage < 100 ? `Unfinished, ${Math.round(a.percentage)}%` : `${(a.bytes / 1_048_576).toFixed(1)} MB`} />
+            <View style={s.row}>
+              {a.percentage < 100 ? <Button title="Resume" small label={`Resume ${a.name}`} disabled={busy} onPress={() => resume(a)} /> : null}
+              <Button title="Remove" icon="trash-2" small label={`Remove ${a.name}`} disabled={busy} onPress={() => remove(a)} />
+            </View>
           </View>
         ))}
-        {areas.map((a) => (
-          <View key={a.id} style={s.row}>
-            <Text style={[s.text, { flex: 1 }]}>{a.name}: {Math.round(a.percentage)}%, {(a.bytes / 1_048_576).toFixed(1)} MB</Text>
-            <Button title="Remove" label={`Remove ${a.name}`} disabled={busy} onPress={() => remove(a)} />
-          </View>
+        {places.length ? <Field label="Search saved places (works offline)" value={query} onChangeText={setQuery} maxLength={60} /> : null}
+        {wanted && !shown.length ? <Text style={s.muted}>Nothing saved matches</Text> : null}
+        {shown.map((p) => (
+          <Row key={p.id} icon="map-pin" title={p.name} sub={`${p.kind}, ${(metres(p, at(centre)) / 1000).toFixed(1)} km${p.hours ? `, ${p.hours}` : ""}`}
+            action={p.phone ? "Call" : undefined}
+            onPress={p.phone ? () => void Linking.openURL(`tel:${p.phone!.replace(/[^\d+]/g, "")}`).catch(() => setMessage(`Dial ${p.phone}`)) : undefined} />
         ))}
       </ScrollView>
     </View>

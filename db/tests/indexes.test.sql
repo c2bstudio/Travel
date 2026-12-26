@@ -31,3 +31,12 @@ DO $$ DECLARE r record; n int := 0; BEGIN
   LOOP RAISE NOTICE 'FAIL SECURITY DEFINER function without a pinned search_path: %', r.proname; n := n + 1; END LOOP;
   IF n = 0 THEN RAISE NOTICE 'PASS every SECURITY DEFINER function pins search_path'; END IF;
 END $$;
+
+DO $$ DECLARE r record; n int := 0; BEGIN
+  FOR r IN SELECT c.oid::regclass AS tbl FROM pg_class c
+           WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname <> 'spatial_ref_sys'
+             AND ((SELECT count(*) FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname IN ('created_at', 'updated_at') AND NOT a.attisdropped) < 2
+               OR NOT EXISTS (SELECT 1 FROM pg_trigger g WHERE g.tgrelid = c.oid AND g.tgname = 'zz_touch'))
+  LOOP RAISE NOTICE 'FAIL table without created_at, updated_at and the touch trigger: %', r.tbl; n := n + 1; END LOOP;
+  IF n = 0 THEN RAISE NOTICE 'PASS every table records when a row was created and changed'; END IF;
+END $$;

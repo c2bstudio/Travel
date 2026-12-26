@@ -107,8 +107,12 @@ export const account = new Hono<Env>()
       await stillProven(db, userId, me.password_hash);
       // Rows first, then the trip locks: the order join_trip takes them in. The row lock keeps others from joining, and
       // still lets a bill or guest being saved reference the trip. The trip lock keeps the chosen heir from being removed.
-      await db.query("SELECT id FROM trips WHERE owner_id = $1 ORDER BY id FOR NO KEY UPDATE", [userId]);
-      await db.query("SELECT pg_advisory_xact_lock(hashtext(id::text)) FROM (SELECT id FROM trips WHERE owner_id = $1 ORDER BY id) t", [userId]);
+      // Every trip they are in, not only their own: the owner may be handing one to them at this moment.
+      const mine = await db.query<{ id: string }>(
+        "SELECT id FROM trips WHERE owner_id = $1 OR id IN (SELECT trip_id FROM trip_members WHERE user_id = $1) ORDER BY id FOR NO KEY UPDATE",
+        [userId],
+      );
+      await db.query("SELECT pg_advisory_xact_lock(hashtext(id)) FROM unnest($1::text[]) WITH ORDINALITY AS t(id, n) ORDER BY n", [mine.rows.map((r) => r.id)]);
       // a trip with another account holder passes to the one who joined first; otherwise it goes
       await db.query(
         `WITH heir AS (

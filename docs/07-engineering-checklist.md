@@ -141,3 +141,4 @@ The project `CLAUDE.md` restates the user's global rules (endpoint order, cookie
 - A copy saved before a rule changed is not offered for action under the new rule.
 - Whatever deletes a notice (signing out) first says that it has not been read, with no names or sums where it shows over the app lock.
 - The last check before a replacement and the replacement run without an await between them.
+- Deleting an account locks every trip the person is in, not only the ones they own: ownership can be on its way to them.

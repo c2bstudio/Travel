@@ -816,6 +816,37 @@ describe("two things at once, and input at its limits", () => {
     expect((await pool.query("SELECT 1 FROM passkeys WHERE user_id = $1", [idc])).rowCount).toBe(0);
   });
 
+  it("leaves no trip without an owner when the owner and the heir delete their accounts together", async () => {
+    const [own, heir] = [await user("Own"), await user("Heir")];
+    const tripId = (await call("/trips", own.cookie, "POST", { name: "Shared", displayName: "Own" })).json.id;
+    const { token } = (await call(`/trips/${tripId}/invite`, own.cookie, "POST", { minutes: 30 })).json;
+    expect((await call("/join", heir.cookie, "POST", { token, displayName: "Heir" })).status).toBeLessThan(300);
+    const waiting = async (n: number) => {
+      for (let i = 0; i < 100; i++) {
+        if ((await pool.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).rows.length >= n) return;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      throw new Error("the deletion never reached the lock");
+    };
+    const remove = (cookie: string) => call("/account/delete", cookie, "POST", { password: PASSWORD });
+    // the heir's row is held, so the owner's deletion stops at the handover while the heir's starts
+    const held = await pool.connect();
+    let both: ReturnType<typeof remove>[];
+    try {
+      await held.query("BEGIN");
+      await held.query("SELECT 1 FROM trip_members WHERE trip_id = $1 AND role <> 'owner' FOR UPDATE", [tripId]);
+      both = [remove(own.cookie)];
+      await waiting(1);
+      both.push(remove(heir.cookie));
+      await waiting(2);
+    } finally {
+      await held.query("COMMIT");
+      held.release();
+    }
+    expect((await Promise.all(both)).map((r) => r.status)).toEqual([204, 204]);
+    expect((await pool.query("SELECT 1 FROM trips WHERE id = $1", [tripId])).rowCount).toBe(0);
+  });
+
   it("keeps the passkey and saved-place limits when two arrive together", async () => {
     const me = await user("Limits");
     const userId = await idOf(me.email);

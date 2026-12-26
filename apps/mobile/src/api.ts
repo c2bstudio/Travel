@@ -111,9 +111,10 @@ export async function send(path: string, data: unknown, label: string): Promise<
   }
 }
 
-let flushing: Promise<string> | undefined;
-/** Sends what is waiting, oldest first. Returns a message about anything the server refused. */
-export function flush(): Promise<string> {
+let flushing: Promise<string[]> | undefined;
+export const notSaved = (refused: string[]) => (refused.length ? `Not saved, please enter again: ${refused.join(", ")}` : "");
+/** Sends what is waiting, oldest first. Returns what the server has refused and no screen has shown yet. */
+export function flush(): Promise<string[]> {
   flushing ??= (async () => {
     const at = holder();
     for (const item of await waiting()) {
@@ -129,8 +130,7 @@ export function flush(): Promise<string> {
       }
       await sent(item, at);
     }
-    const refused = await refusals();
-    return refused.length ? `Not saved, please enter again: ${refused.join(", ")}` : "";
+    return refusals();
   })().finally(() => (flushing = undefined));
   return flushing;
 }

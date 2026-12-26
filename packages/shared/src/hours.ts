@@ -43,7 +43,8 @@ function week(spec: string): { table: Day[]; holiday: Range[] } | undefined {
     if (m[1]?.includes("PH") && (!on.length || m[2] === "off" || m[2] === "closed")) return undefined;
     const times = m[2] === "off" || m[2] === "closed" ? [] : m[2]!.split(",").map((t) => range(t.replace(/\s/g, "")));
     if (times.includes(undefined)) return undefined;
-    if (m[1]?.includes("PH")) holiday = times as Range[]; // a later rule replaces an earlier one here too
+    // a later rule replaces holiday hours too, if it names holidays or covers every weekday
+    if (m[1]?.includes("PH") || (holiday.length && on.length === 7)) holiday = times as Range[];
     for (const d of on) table[d] = { times: times as Range[], rule: index }; // a later rule replaces an earlier one
   }
   return { table, holiday };

@@ -25,6 +25,7 @@ describe("openAt", () => {
     expect(openAt("Mo,PH 09:00-17:00", at("10:00"))).toBeUndefined();
     expect(openAt("Mo,PH 09:00-17:00", at("20:00"))).toBe(false);
     expect(openAt("Mo,PH 09:00-17:00; Mo,PH 09:00-12:00", at("14:00"))).toBe(false);
+    expect(openAt("Mo,PH 09:00-17:00; 09:00-12:00", at("14:00"))).toBe(false);
   });
 
   it("says unknown rather than guess", () => {

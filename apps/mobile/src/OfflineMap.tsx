@@ -6,7 +6,7 @@ import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Linking, ScrollView, Text, View } from "react-native";
 import { ask } from "./Dialog";
-import { api, flush, readSealed } from "./api";
+import { api, flush, notSaved, readSealed } from "./api";
 import { metres, type Saved } from "./Emergency";
 import { dropPlaces, keepPlaces, savedPlaces, waiting, seenRefusals } from "./outbox";
 import type { AppRoutes } from "./places";
@@ -110,8 +110,9 @@ export function OfflineMap({ tripId }: { tripId?: string }) {
     const refused = await flush();
     const left = (await waiting()).length;
     setUnsent(left);
-    setMessage(refused || (left ? "Still no connection. They are kept on this phone." : "Sent."));
-    if (refused && alive.current) await seenRefusals();
+    setMessage(notSaved(refused) || (left ? "Still no connection. They are kept on this phone." : "Sent."));
+    // not while another screen covers this one: the message has not been seen yet
+    if (refused.length && alive.current && navigation.isFocused()) await seenRefusals(refused.length);
   });
   const resume = (area: Area) => run(async () => { await (await OfflineManager.getPack(area.id)).resume(); await list(); });
   const look = async () => {

@@ -22,7 +22,11 @@ let passed;
 const holder = spawn("docker", ["exec", "-i", source, "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-tAq"]);
 holder.stdin.write("BEGIN ISOLATION LEVEL REPEATABLE READ;\nSELECT pg_export_snapshot();\n");
 const snapshot = await new Promise((done, failed) => {
-  holder.stdout.once("data", (data) => done(data.toString().trim()));
+  let said = ""; // a line can arrive in pieces
+  holder.stdout.on("data", (data) => {
+    said += data;
+    if (said.includes("\n")) done(said.split("\n")[0].trim());
+  });
   holder.once("close", () => failed(new Error("could not take a snapshot of the source database")));
 });
 let before, backup;

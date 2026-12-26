@@ -96,7 +96,7 @@ export const refuse = (item: Queued, at = generation) => change((s) => {
   s.refused.push(item.label);
 });
 export const refusals = async () => (await read()).refused;
-export const seenRefusals = () => change((s) => void (s.refused = []));
+export const seenRefusals = (shown: number) => change((s) => void s.refused.splice(0, shown)); // later ones are added at the end
 // Saved places are public map data and belong to the saved map areas, so signing out leaves them.
 const placesFile = () => new File(Paths.document, "places.json");
 export async function savedPlaces<T>(): Promise<T[]> {

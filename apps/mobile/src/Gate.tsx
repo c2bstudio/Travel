@@ -17,12 +17,14 @@ export function Gate({ children, onSignOut }: { children: ReactNode; onSignOut: 
   const open = () => void run(async () => { await unlock(); setLocked(false); });
 
   useEffect(() => {
-    void lockOn().catch(() => false).then((on) => { setLocked(on); if (on) open(); });
+    // a setting that cannot be read counts as on: the unlock button reads it again
+    void lockOn().catch(() => true).then((on) => { setLocked(on); if (on) open(); });
     const sub = AppState.addEventListener("change", (state) => {
       if (state === "background") left.current = Date.now();
       else if (state === "active" && left.current && Date.now() - left.current > AWAY) {
         left.current = 0;
-        void lockOn().then((on) => { if (on) { setLocked(true); open(); } });
+        setLocked(true); // covered before anything is read
+        open(); // lets straight through when the lock is off
       }
     });
     return () => sub.remove();

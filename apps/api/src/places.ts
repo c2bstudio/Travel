@@ -139,8 +139,8 @@ export const me = new Hono<Env>()
         `SELECT EXISTS (SELECT 1 FROM saved_places WHERE user_id = $1 AND place_id = $2) AS saved,
                 (SELECT jsonb_build_object('id', id, 'rating', rating, 'body', COALESCE(body, '')) FROM reviews WHERE user_id = $1 AND place_id = $2) AS review,
                 -- the trips of theirs that have this place in the plan
-                (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', t.id, 'name', t.name, 'items', x.items) ORDER BY t.created_at DESC), '[]'::jsonb)
-                   FROM (SELECT trip_id, jsonb_agg(id) AS items FROM trip_items WHERE place_id = $2 GROUP BY trip_id) x
+                (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', t.id, 'name', t.name, 'items', x.items, 'days', x.days) ORDER BY t.created_at DESC), '[]'::jsonb)
+                   FROM (SELECT trip_id, jsonb_agg(id) AS items, jsonb_agg(day_index) AS days FROM trip_items WHERE place_id = $2 GROUP BY trip_id) x
                    JOIN trips t ON t.id = x.trip_id
                   WHERE EXISTS (SELECT 1 FROM trip_members m WHERE m.trip_id = t.id AND m.user_id = $1)) AS trips`,
         [c.get("userId"), id])).rows[0]);

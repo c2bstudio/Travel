@@ -96,11 +96,13 @@ export function Place({ navigation, route }: NativeStackScreenProps<AppRoutes, "
         </View>
         {mine.error ? <Button title="Could not load your saved and review state. Try again" onPress={mine.reload} /> : null}
         {mine.data?.trips.map((t) => <Button key={t.id} title={`Remove from ${t.name}`} icon="trash-2" disabled={busy} onPress={() => removeFrom(t)} />)}
-        {mine.data ? <Button title={mine.data.trips.length ? "Add to another trip" : "Add to a trip"} link={mine.data.trips.length > 0} disabled={busy}
+        {mine.data ? <Button title={mine.data.trips.length ? "Add to another trip or day" : "Add to a trip"} link={mine.data.trips.length > 0} disabled={busy}
           onPress={() => run(async () => {
             const all = (await api<{ trips: { id: string; name: string }[] }>("/me/summary")).trips;
-            const others = all.filter((t) => !mine.data?.trips.some((had) => had.id === t.id));
-            if (all.length && !others.length) setMessage("It is already in all your trips");
+            // a trip stays on offer while the day it would go to does not have this place yet
+            const at = await recall<{ trip: string; day: number }>("plan-day").catch(() => undefined);
+            const others = all.filter((t) => !mine.data?.trips.find((had) => had.id === t.id)?.days.includes(at?.trip === t.id ? at.day : 0));
+            if (all.length && !others.length) setMessage("It is already in all your trips. To add another day, open that day in the plan first");
             else setTrips(others);
           })} /> : null}
         {trips ? (

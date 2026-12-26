@@ -18,7 +18,7 @@ export type Detail = {
   phone: string | null; website: string | null; address: string | null; description: string | null; details: [string, string][];
   rating: number | null; reviewCount: number; stars: number[]; reviews: Review[];
 };
-export type InTrip = { id: string; name: string; items: string[] };
+export type InTrip = { id: string; name: string; items: string[]; days: number[] };
 export type Mine = { saved: boolean; review: { id: string; rating: number; body: string } | null; trips: InTrip[] };
 export type Google =
   | { status: "off" | "none" | "limit" | "unavailable" }

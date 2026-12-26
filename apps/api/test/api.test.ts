@@ -341,6 +341,7 @@ describe("api", () => {
     const id = (await as("/trips", "POST", { name: "Soon gone", displayName: "Gone" })).json.id as string;
     await as(`/trips/${id}/items`, "POST", { placeId: place, day: 0 });
     const item = (await as(`/trips/${id}`)).json.items[0].id as string;
+    expect((await as(`/me/places/${place}`)).json.trips).toEqual([{ id, name: "Soon gone", items: [item], days: [0] }]);
     expect((await as(`/trips/${id}/items/${item}`, "DELETE")).status).toBe(204);
     expect((await as(`/trips/${id}/items/${item}`, "DELETE")).status).toBe(404);
     expect((await as(`/trips/${id}`)).json.items).toEqual([]);

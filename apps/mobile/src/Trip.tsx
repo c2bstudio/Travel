@@ -1,177 +1,122 @@
-import { formatMinor, parseMajor } from "@trailmate/shared";
-import * as Crypto from "expo-crypto";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, ScrollView, Text, View } from "react-native";
-import { api, ApiError, cached, flush, send } from "./api";
-import { waiting, type Queued } from "./outbox";
-import { Button, Field, s, Section, useAction } from "./ui";
+// One trip [19]: where you stand, the bills, and the ways on to plan, people and settling up.
+import type { NativeStackScreenProps } from "@react-navigation/native-stack";
+import { useState } from "react";
+import { StyleSheet, Text, View } from "react-native";
+import { addDays, dateRange } from "@trailmate/shared";
+import { ask } from "./Dialog";
+import { DatePicker } from "./Trips";
+import { api } from "./api";
+import type { AppRoutes } from "./places";
+import { money, nameOf, useTrip, type Expense } from "./trip-data";
+import { Page } from "./TripGate";
+import { Button, colors, font, Icon, Press, s, useAction } from "./ui";
 
-type View_ = {
-  trip: { id: string; name: string };
-  me: string;
-  members: { id: string; name: string; role: string }[];
-  items: { id: string; name: string; category: string; day: number | null; time: string | null }[];
-  expenses: { id: string; title: string; amount: number; paidBy: string; voided: boolean }[];
-  balances: Record<string, number>;
-  transfers: { from: string; to: string; amount: number }[];
-};
+const TONES = [colors.tangerine, colors.mint, colors.yellow, colors.pink];
 
-const money = (minor: number) => formatMinor(minor, "INR");
+export function Trip({ navigation, route }: NativeStackScreenProps<AppRoutes, "Trip">) {
+  const { id } = route.params;
+  const { data, error, reload } = useTrip(id);
+  const { busy, message, run } = useAction();
+  const trip = data?.trip;
+  const mine = trip ? trip.balances[trip.me] ?? 0 : 0;
+  const owner = trip?.members.find((m) => m.id === trip.me)?.role === "owner";
+  const dates = trip ? dateRange(trip.trip.startsOn, trip.trip.endsOn) : "";
+  const [picking, setPicking] = useState(false);
+  const [from, setFrom] = useState<string>();
+  const [length, setLength] = useState(3);
 
-export function Trip({ id, onBack }: { id: string; onBack: () => void }) {
-  const [trip, setTrip] = useState<View_>();
-  const [title, setTitle] = useState("");
-  const [amount, setAmount] = useState("");
-  const [payer, setPayer] = useState<string>();
-  const [left, setLeft] = useState<string[]>([]); // members unticked from the split
-  const [guest, setGuest] = useState("");
-  const [invite, setInvite] = useState("");
-  const expenseId = useRef(Crypto.randomUUID()); // kept until saved, so a retry cannot add the bill twice
-  const paymentIds = useRef<Record<string, string>>({});
-  const { busy, message, setMessage, run } = useAction();
-  const [offline, setOffline] = useState(false);
-  const [queued, setQueued] = useState<Queued[]>([]);
-
-  const load = useCallback(async () => {
-    const refused = await flush();
-    const got = await cached<View_>(`/trips/${id}`);
-    setTrip(got.data);
-    setOffline(got.offline);
-    setQueued((await waiting()).filter((q) => q.path.startsWith(`/trips/${id}/`)));
-    if (refused) setMessage(refused);
-    return got.offline;
-  }, [id, setMessage]);
-  useEffect(() => { run(async () => void (await load())); }, [load]);
-
-  if (!trip) {
-    return (
-      <View style={s.page}>
-        <Text style={s.message}>{message || "Loading…"}</Text>
-        {message ? <Button title="Try again" onPress={() => run(async () => void (await load()))} /> : null}
-        <Button title="Back to trips" onPress={onBack} />
-      </View>
-    );
-  }
-
-  const nameOf = (m: string) => trip.members.find((x) => x.id === m)?.name ?? "Someone";
-  const paidBy = payer ?? trip.me;
-  const sharing = trip.members.filter((m) => !left.includes(m.id)).map((m) => m.id);
-
-  const save = () => run(async () => {
-    let minor = 0;
-    try {
-      minor = parseMajor(amount.trim(), "INR");
-    } catch {
-      // the parser's wording is for developers; fall through to the message below
-    }
-    if (minor <= 0) throw new Error("Enter an amount above zero, like 250 or 250.50");
-    if (!sharing.length) throw new Error("Pick at least one person");
-    try {
-      await send(`/trips/${id}/expenses`, {
-        id: expenseId.current, title: title.trim(), amount: minor, paidBy, split: { mode: "equal", members: sharing },
-      }, `${title.trim()} ${money(minor)}`);
-    } catch (e) {
-      if (!(e instanceof ApiError) || e.status !== 409) throw e;
-      expenseId.current = Crypto.randomUUID();
-      await load();
-      throw new Error("An earlier version of this bill was already saved. Check the list before saving again.", { cause: e });
-    }
-    expenseId.current = Crypto.randomUUID();
-    setTitle("");
-    setAmount("");
-    await load();
+  const pickDates = () => {
+    const { startsOn, endsOn } = trip!.trip;
+    setFrom(startsOn ?? undefined);
+    if (startsOn && endsOn) setLength((Date.parse(endsOn) - Date.parse(startsOn)) / 86_400_000 + 1);
+    setPicking(!picking);
+  };
+  const saveDates = () => void run(async () => {
+    await api(`/trips/${id}`, "PATCH", { startsOn: from, endsOn: addDays(from!, length - 1) });
+    setPicking(false);
+    await reload();
   });
 
-  const voidExpense = (expense: string, label: string) =>
-    Alert.alert("Void expense?", `"${label}" stays in the list, crossed out.`, [
-      { text: "Keep", style: "cancel" },
-      { text: "Void", style: "destructive", onPress: () => run(async () => { await api(`/trips/${id}/expenses/${expense}/void`, "POST", {}); await load(); }) },
+  const open = (x: Expense) => {
+    if (!trip) return;
+    const shares = Object.entries(x.shares ?? {}).map(([member, share]) => `${nameOf(trip, member)}: ${money(share)}`).join("\n");
+    ask(x.title, `${money(x.amount)}, paid by ${nameOf(trip, x.paidBy)}${x.voided ? " (voided)" : ""}\n\n${shares}`, x.voided ? [{ text: "Close" }] : [
+      { text: "Close", style: "cancel" },
+      { text: "Void this bill", style: "destructive", onPress: () => ask("Void this bill?", `"${x.title}" stays in the list, crossed out.`, [
+        { text: "Keep", style: "cancel" },
+        { text: "Void", style: "destructive", onPress: () => void run(async () => { await api(`/trips/${id}/expenses/${x.id}/void`, "POST", {}); await reload(); }) },
+      ]) },
     ]);
-
-  const markPaid = (t: View_["transfers"][number]) => run(async () => {
-    const key = `${t.from}:${t.to}:${t.amount}`;
-    const paymentId = (paymentIds.current[key] ??= Crypto.randomUUID());
-    await api(`/trips/${id}/settlements`, "POST", { id: paymentId, ...t });
-    delete paymentIds.current[key]; // confirmed. A failed or unanswered request keeps its id for the retry
-    await load();
-  });
+  };
 
   return (
-    <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled">
-      <Button title="Back to trips" onPress={onBack} />
-      <Text accessibilityRole="header" style={s.heading}>{trip.trip.name}</Text>
-      <Text accessibilityLiveRegion="polite" style={s.message}>{message}</Text>
+    <Page title={trip?.trip.name ?? "Trip"} onBack={() => navigation.goBack()} loading={!trip} error={error} onRetry={() => void reload()}>
+      {trip && data ? (
+        <>
+          {error || message ? <Text accessibilityLiveRegion="polite" style={s.message}>{error || message}</Text> : null}
+          {data.offline ? <Text style={s.message}>No connection. This is the last copy; new bills are sent the next time this trip connects.</Text> : null}
+          {data.offline || data.queued.length ? <Button title="Try to connect" small onPress={() => void reload()} /> : null}
 
-      {offline ? <Text style={s.message}>No connection. This is the last copy; new bills are sent when you are back online.</Text> : null}
-      {offline || queued.length ? <Button title="Try to connect" disabled={busy} onPress={() => run(async () => void (await load()))} /> : null}
-      {queued.length ? (
-        <Section title="Waiting to be sent">
-          {queued.map((q) => <Text key={JSON.stringify(q.data)} style={s.text}>{q.label}</Text>)}
-        </Section>
+          <View style={t.hero}>
+            <Text style={t.heroLabel}>{mine > 0 ? "You get back" : mine < 0 ? "You owe" : "You are"}</Text>
+            <Text style={t.heroAmount} adjustsFontSizeToFit numberOfLines={1}>{mine !== 0 ? money(Math.abs(mine)) : trip.transfers.some((x) => x.from === trip.me || x.to === trip.me) ? "Net zero" : "All even"}</Text>
+            <Button title="Settle up" small onPress={() => navigation.navigate("Settle", { id })} />
+          </View>
+          {dates ? <Text style={s.muted}>{dates}</Text> : null}
+          {owner && !data.offline ? <Button title={dates ? "Change dates" : "Add dates"} icon="calendar-days" small onPress={pickDates} /> : null}
+          {picking ? (
+            <View style={s.section}>
+              <DatePicker from={from} length={length} onFrom={setFrom} onLength={setLength} />
+              <Button title="Save dates" primary disabled={busy || !from} onPress={saveDates} />
+            </View>
+          ) : null}
+          <Button title="Add a bill" icon="plus" primary onPress={() => navigation.navigate("AddBill", { id })} />
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <View style={{ flex: 1 }}><Button title="Day plan" icon="calendar-days" small onPress={() => navigation.navigate("Plan", { id })} /></View>
+            <View style={{ flex: 1 }}><Button title={`People (${trip.members.length})`} icon="users" small onPress={() => navigation.navigate("Members", { id })} /></View>
+          </View>
+
+          {data.queued.length ? (
+            <View style={s.section}>
+              <Text accessibilityRole="header" style={s.heading}>Waiting to be sent</Text>
+              {data.queued.map((q) => <Text key={JSON.stringify(q.data)} style={s.text}>{q.label}</Text>)}
+            </View>
+          ) : null}
+
+          {trip.expenses.length === 0 ? <Text style={s.muted}>No bills yet. Add the first one.</Text> : null}
+          <View style={t.grid}>
+            {trip.expenses.map((x, i) => (
+              <View key={x.id} style={t.cell}><Press disabled={busy} accessibilityLabel={`${x.title}, ${money(x.amount)}, paid by ${nameOf(trip, x.paidBy)}${x.voided ? ", voided" : ""}`}
+                onPress={() => open(x)} style={[t.tile, { backgroundColor: x.voided ? colors.card : TONES[i % TONES.length] }]}>
+                <Icon name="wallet" />
+                <View>
+                  <Text style={[t.amount, x.voided && s.struck]} adjustsFontSizeToFit numberOfLines={1}>{money(x.amount)}</Text>
+                  <Text style={[t.title, x.voided && s.struck]} numberOfLines={1}>{x.title}</Text>
+                  <Text style={s.muted} numberOfLines={1}>{x.voided ? "Voided" : `${nameOf(trip, x.paidBy)} paid`}</Text>
+                </View>
+              </Press></View>
+            ))}
+          </View>
+
+          {trip.payments.length ? (
+            <View style={s.section}>
+              <Text accessibilityRole="header" style={s.heading}>Paid back</Text>
+              {trip.payments.map((p) => <Text key={p.id} style={s.text}>{`${nameOf(trip, p.from)} to ${nameOf(trip, p.to)}: ${money(p.amount)}`}</Text>)}
+            </View>
+          ) : null}
+        </>
       ) : null}
-
-      <Section title="People">
-        {trip.members.map((m) => <Text key={m.id} style={s.text}>{m.name}{m.role === "member" ? "" : ` (${m.role})`}</Text>)}
-        <Field label="Add someone without an account" editable={!busy} value={guest} onChangeText={setGuest} autoCapitalize="words" />
-        <Button title="Add person" disabled={busy || !guest.trim()} onPress={() => run(async () => {
-          await api(`/trips/${id}/guests`, "POST", { displayName: guest.trim() });
-          setGuest("");
-          await load();
-        })} />
-        <Button title="Make invite code" disabled={busy} onPress={() => run(async () => {
-          setInvite((await api<{ token: string }>(`/trips/${id}/invite`, "POST", {})).token);
-        })} />
-        {invite ? <Text selectable style={s.text}>Send to one friend (works once, 2 days): {invite}</Text> : null}
-      </Section>
-
-      <Section title="Add an expense">
-        <Field label="For" editable={!busy} value={title} onChangeText={setTitle} autoCapitalize="sentences" />
-        <Field label="Amount in rupees" editable={!busy} value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
-        <Text style={s.muted}>Paid by</Text>
-        <View style={s.row}>
-          {trip.members.map((m) => <Button key={m.id} title={m.name} label={`Paid by ${m.name}`} selected={m.id === paidBy} onPress={() => setPayer(m.id)} />)}
-        </View>
-        <Text style={s.muted}>Split equally between</Text>
-        <View style={s.row}>
-          {trip.members.map((m) => (
-            <Button key={m.id} title={m.name} label={`Include ${m.name}`} selected={!left.includes(m.id)}
-              onPress={() => setLeft((l) => (l.includes(m.id) ? l.filter((x) => x !== m.id) : [...l, m.id]))} />
-          ))}
-        </View>
-        <Button title="Save expense" primary disabled={busy || !title.trim() || !amount.trim()} onPress={save} />
-      </Section>
-
-      <Section title="Expenses">
-        {trip.expenses.length === 0 ? <Text style={s.muted}>No expenses yet</Text> : null}
-        {trip.expenses.map((x) => (
-          <View key={x.id} style={s.row}>
-            <Text style={[s.text, x.voided && s.struck]}>{x.title}: {money(x.amount)}, paid by {nameOf(x.paidBy)}</Text>
-            {x.voided ? null : <Button title="Void" label={`Void ${x.title}`} disabled={busy} onPress={() => voidExpense(x.id, x.title)} />}
-          </View>
-        ))}
-      </Section>
-
-      <Section title="Balances">
-        {trip.members.map((m) => {
-          const n = trip.balances[m.id] ?? 0;
-          return <Text key={m.id} style={s.text}>{m.name}: {n === 0 ? "settled" : n > 0 ? `is owed ${money(n)}` : `owes ${money(-n)}`}</Text>;
-        })}
-      </Section>
-
-      <Section title="Settle up">
-        {trip.transfers.length === 0 ? <Text style={s.muted}>Everyone is settled</Text> : null}
-        {trip.transfers.map((t) => (
-          <View key={`${t.from}:${t.to}`} style={s.row}>
-            <Text style={s.text}>{nameOf(t.from)} pays {nameOf(t.to)} {money(t.amount)}</Text>
-            <Button title="Mark as paid" disabled={busy} onPress={() => markPaid(t)} />
-          </View>
-        ))}
-      </Section>
-
-      <Section title="Plan">
-        {trip.items.length === 0 ? <Text style={s.muted}>Add places from the Places tab</Text> : null}
-        {trip.items.map((i) => <Text key={i.id} style={s.text}>Day {(i.day ?? 0) + 1}{i.time ? `, ${i.time}` : ""}: {i.name}</Text>)}
-      </Section>
-    </ScrollView>
+    </Page>
   );
 }
+
+const t = StyleSheet.create({
+  hero: { backgroundColor: colors.violet, borderRadius: 28, padding: 20, gap: 8, alignItems: "flex-start" },
+  heroLabel: { color: "#fff", fontFamily: font.medium, fontSize: 15 },
+  heroAmount: { color: "#fff", fontFamily: font.heavy, fontSize: 46, alignSelf: "stretch" },
+  grid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: 12 },
+  cell: { width: "48%" },
+  tile: { minHeight: 150, borderRadius: 26, padding: 16, justifyContent: "space-between", gap: 12 },
+  amount: { color: colors.ink, fontFamily: font.heavy, fontSize: 26 },
+  title: { color: colors.ink, fontFamily: font.bold, fontSize: 15 },
+});

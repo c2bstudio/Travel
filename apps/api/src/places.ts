@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { openAt } from "@trailmate/shared";
 import { requireUser } from "./auth";
-import { asUser, pool } from "./db";
+import { asUser, inTransaction, pool } from "./db";
 import { body, limit, notFound, perIp, Problem, type Env } from "./http";
 
 const uuid = (value: string | undefined) => {
@@ -14,7 +14,7 @@ const uuid = (value: string | undefined) => {
 
 // OpenStreetMap text is written by the public: every field is length-capped and links must be http(s).
 const clip = (value: string | undefined, max = 200) => value?.trim().slice(0, max) || null;
-const webUrl = (value: string | undefined) => {
+export const webUrl = (value: string | undefined) => {
   try {
     const url = new URL(value?.includes("://") ? value : `https://${value}`);
     return value && /^https?:$/.test(url.protocol) && url.hostname.includes(".") ? url.href.slice(0, 300) : null;
@@ -50,7 +50,9 @@ export const places = new Hono<Env>()
     const p = found.rows[0];
     if (!p) throw notFound();
     const t = p.tags;
-    const summary = await pool.query<{ rating: string | null; count: string }>("SELECT round(avg(rating), 1) AS rating, count(*) FROM visible_reviews WHERE place_id = $1", [id]);
+    const given = await pool.query<{ rating: number; count: number }>("SELECT rating, count(*)::int AS count FROM visible_reviews WHERE place_id = $1 GROUP BY rating", [id]);
+    const stars = [1, 2, 3, 4, 5].map((n) => given.rows.find((row) => row.rating === n)?.count ?? 0); // how many gave 1, 2 … 5
+    const reviewCount = stars.reduce((sum, n) => sum + n, 0);
     // only a first name is shown beside a review
     const reviews = await pool.query(
       `SELECT r.id, split_part(u.name, ' ', 1) AS author, r.rating, r.body, r.created_at AS at
@@ -77,8 +79,9 @@ export const places = new Hono<Env>()
         Rooms: clip(t.rooms, 6),
         Operator: clip(t.operator ?? t.brand, 80),
       }).filter((entry): entry is [string, string] => entry[1] !== null),
-      rating: summary.rows[0]!.rating === null ? null : Number(summary.rows[0]!.rating),
-      reviewCount: Number(summary.rows[0]!.count),
+      rating: reviewCount ? Math.round((stars.reduce((sum, n, i) => sum + n * (i + 1), 0) / reviewCount) * 10) / 10 : null,
+      reviewCount,
+      stars,
       reviews: reviews.rows,
     });
   });
@@ -134,7 +137,12 @@ export const me = new Hono<Env>()
     const row = await asUser(c.get("userId"), async (db) =>
       (await db.query(
         `SELECT EXISTS (SELECT 1 FROM saved_places WHERE user_id = $1 AND place_id = $2) AS saved,
-                (SELECT jsonb_build_object('rating', rating, 'body', COALESCE(body, '')) FROM reviews WHERE user_id = $1 AND place_id = $2) AS review`,
+                (SELECT jsonb_build_object('id', id, 'rating', rating, 'body', COALESCE(body, '')) FROM reviews WHERE user_id = $1 AND place_id = $2) AS review,
+                -- the trips of theirs that have this place in the plan
+                (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', t.id, 'name', t.name, 'items', x.items, 'days', x.days) ORDER BY t.created_at DESC), '[]'::jsonb)
+                   FROM (SELECT trip_id, jsonb_agg(id) AS items, jsonb_agg(day_index) AS days FROM trip_items WHERE place_id = $2 GROUP BY trip_id) x
+                   JOIN trips t ON t.id = x.trip_id
+                  WHERE EXISTS (SELECT 1 FROM trip_members m WHERE m.trip_id = t.id AND m.user_id = $1)) AS trips`,
         [c.get("userId"), id])).rows[0]);
     return c.json(row);
   })
@@ -142,16 +150,20 @@ export const me = new Hono<Env>()
     const id = uuid(c.req.param("id"));
     const userId = c.get("userId");
     limit(`save:${userId}`, 60);
-    await asUser(userId, async (db) => {
-      const count = await db.query<{ n: number }>("SELECT count(*)::int AS n FROM saved_places WHERE user_id = $1", [userId]);
+    // service connection here and below: a deleted row is unreadable to the user's role, yet saving again revives it
+    await inTransaction(async (db) => {
+      // one save at a time for each person, or two at once both pass the limit
+      await db.query("SELECT pg_advisory_xact_lock(hashtextextended('saved:' || $1, 0))", [userId]);
+      const count = await db.query<{ n: number }>("SELECT count(*)::int AS n FROM saved_places WHERE user_id = $1 AND deleted_at IS NULL", [userId]);
       if (count.rows[0]!.n >= 200) throw new Problem(409, "You can save up to 200 places");
-      await db.query("INSERT INTO saved_places (user_id, place_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", [userId, id]);
+      await db.query(`INSERT INTO saved_places (user_id, place_id) VALUES ($1, $2)
+        ON CONFLICT (user_id, place_id) DO UPDATE SET deleted_at = NULL, created_at = now() WHERE saved_places.deleted_at IS NOT NULL`, [userId, id]);
     });
     return c.body(null, 204);
   })
   .delete("/saved/:id", async (c) => {
     const id = uuid(c.req.param("id"));
-    await asUser(c.get("userId"), (db) => db.query("DELETE FROM saved_places WHERE user_id = $1 AND place_id = $2", [c.get("userId"), id]));
+    await pool.query("UPDATE saved_places SET deleted_at = now() WHERE user_id = $1 AND place_id = $2 AND deleted_at IS NULL", [c.get("userId"), id]);
     return c.body(null, 204);
   })
   .put("/places/:id/review", async (c) => {
@@ -159,12 +171,13 @@ export const me = new Hono<Env>()
     const userId = c.get("userId");
     limit(`review:${userId}`, 10);
     const input = await body(c, Review);
-    await asUser(userId, (db) =>
-      db.query(
-        `INSERT INTO reviews (place_id, user_id, rating, body) VALUES ($1, $2, $3, NULLIF($4, ''))
-         ON CONFLICT (place_id, user_id) DO UPDATE SET rating = $3, body = NULLIF($4, '')`,
-        [id, userId, input.rating, input.body],
-      ));
+    // a review written again after deleting is new in date; reports against it still count
+    await pool.query(
+      `INSERT INTO reviews (place_id, user_id, rating, body) VALUES ($1, $2, $3, NULLIF($4, ''))
+       ON CONFLICT (place_id, user_id) DO UPDATE SET rating = $3, body = NULLIF($4, ''), deleted_at = NULL,
+         created_at = CASE WHEN reviews.deleted_at IS NULL THEN reviews.created_at ELSE now() END`,
+      [id, userId, input.rating, input.body],
+    );
     return c.body(null, 204);
   })
   .post("/reviews/:id/report", async (c) => {
@@ -172,13 +185,13 @@ export const me = new Hono<Env>()
     const userId = c.get("userId");
     limit(`report:${userId}`, 10, 60 * 60_000);
     const { reason } = await body(c, z.strictObject({ reason: z.enum(["spam", "abuse", "false", "personal"]) }));
-    const found = await pool.query("SELECT 1 FROM reviews WHERE id = $1 AND user_id <> $2", [id, userId]);
+    const found = await pool.query("SELECT 1 FROM reviews WHERE id = $1 AND user_id <> $2 AND deleted_at IS NULL", [id, userId]);
     if (!found.rowCount) throw notFound();
     await asUser(userId, (db) => db.query("INSERT INTO review_reports (review_id, user_id, reason) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [id, userId, reason]));
     return c.body(null, 204);
   })
   .delete("/places/:id/review", async (c) => {
     const id = uuid(c.req.param("id"));
-    await asUser(c.get("userId"), (db) => db.query("DELETE FROM reviews WHERE user_id = $1 AND place_id = $2", [c.get("userId"), id]));
+    await pool.query("UPDATE reviews SET deleted_at = now() WHERE user_id = $1 AND place_id = $2 AND deleted_at IS NULL", [c.get("userId"), id]);
     return c.body(null, 204);
   });

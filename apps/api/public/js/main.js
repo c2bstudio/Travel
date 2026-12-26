@@ -1,10 +1,10 @@
 // Routing and the app shell. Addresses look like #/trips/<id>/expenses.
 import { $, api, h, icon, session, toast } from "./core.js";
 import { authScreen, tokens } from "./auth.js";
-import { explore } from "./explore.js";
+import { explore, forgetExplore } from "./explore.js";
 import { legal } from "./legal.js";
 import { home, profile, saved } from "./pages.js";
-import { tripList, tripPage } from "./trips.js";
+import { forgetDrafts, tripList, tripPage } from "./trips.js";
 import { skipped, syncPrefs, welcome, localPrefs } from "./welcome.js";
 
 const MENU = [["home", "Home", "layout-dashboard"], ["explore", "Explore", "map"], ["trips", "Trips", "luggage"], ["saved", "Saved", "bookmark"], ["profile", "Profile", "user-round"]];
@@ -65,13 +65,20 @@ function render() {
 }
 
 async function signedIn(name) {
+  forgetAccount();
   session.user = name;
   try { await syncPrefs(); } catch (e) { toast(e.message, "bad"); }
   location.hash = "#/home";
   render();
 }
 
+function forgetAccount() {
+  forgetExplore();
+  forgetDrafts();
+}
+
 function signOut() {
+  forgetAccount();
   session.user = null;
   session.prefs = null;
   location.hash = "#/signin";

@@ -9,8 +9,8 @@ import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { confirm } from "./account";
-import { requireUser, sha256, startSession } from "./auth";
-import { pool } from "./db";
+import { requireUser, sessionToken, sha256, startSession } from "./auth";
+import { audit, audited, inTransaction, pool } from "./db";
 import { body, notFound, perIp, Problem, type Env } from "./http";
 
 const COOKIE = "__Host-wa";
@@ -41,9 +41,11 @@ async function spend(c: Context<Env>, userId: string | null) {
   return found;
 }
 
+const tooMany = () => new Problem(409, "Remove a passkey before adding another");
+
 async function registrationOptions(c: Context<Env>, userId: string, email: string, name: string) {
   const mine = await pool.query<{ id: string }>("SELECT id FROM passkeys WHERE user_id = $1", [userId]);
-  if (mine.rows.length >= 10) throw new Problem(409, "Remove a passkey before adding another");
+  if (mine.rows.length >= 10) throw tooMany();
   const options = await generateRegistrationOptions({
     rpName: "Trailmate", rpID: site().hostname, userName: email, userDisplayName: name,
     userID: new TextEncoder().encode(userId), excludeCredentials: mine.rows,
@@ -61,11 +63,18 @@ async function register(c: Context<Env>, userId: string, response: z.infer<typeo
   }).catch(() => undefined);
   if (!result?.verified) throw new Problem(400, "Your device did not confirm the passkey");
   const made = result.registrationInfo.credential;
-  const saved = await pool.query(
-    "INSERT INTO passkeys (id, user_id, public_key, counter, name) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING",
-    [made.id, userId, Buffer.from(made.publicKey), made.counter, name],
-  );
-  if (!saved.rowCount) throw new Problem(409, "That passkey is already added");
+  // One at a time per person, under the lock a password reset takes: it is saved only while the session that
+  // asked still stands, and two at once cannot both pass the limit.
+  await inTransaction(async (db) => {
+    await db.query("SELECT 1 FROM user_credentials WHERE user_id = $1 FOR UPDATE", [userId]);
+    const session = await db.query("SELECT 1 FROM sessions WHERE id_hash = $1 AND user_id = $2 FOR SHARE", [sha256(sessionToken(c)!), userId]);
+    if (!session.rowCount) throw new Problem(401, "Sign in first");
+    if ((await db.query("SELECT 1 FROM passkeys WHERE user_id = $1", [userId])).rows.length >= 10) throw tooMany();
+    const saved = await db.query("INSERT INTO passkeys (id, user_id, public_key, counter, name) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING",
+      [made.id, userId, Buffer.from(made.publicKey), made.counter, name]);
+    if (!saved.rowCount) throw new Problem(409, "That passkey is already added");
+    await audit(db, userId, "passkey.add", c.get("requestId"));
+  });
 }
 
 async function loginOptions(c: Context<Env>) {
@@ -94,8 +103,8 @@ async function verifyLogin(c: Context<Env>, response: z.infer<typeof Assertion>)
   return { passkeyId: found.id, userId: found.user_id, name: found.name, refused };
 }
 
-const SESSION_PROOF = `INSERT INTO sessions (id_hash, user_id, expires_at)
-     SELECT $1::bytea, user_id, now() + make_interval(days => $3) FROM passkeys WHERE user_id = $2 AND id = $4 FOR SHARE`;
+const SESSION_PROOF = `INSERT INTO sessions (id_hash, user_id, expires_at, client)
+     SELECT $1::bytea, user_id, now() + make_interval(days => $3), $5 FROM passkeys WHERE user_id = $2 AND id = $4 FOR SHARE`;
 
 export const passkeyLogin = new Hono<Env>()
   .post("/options", perIp("passkey-options", 20), async (c) => c.json(await loginOptions(c)))
@@ -122,7 +131,7 @@ export const passkeys = new Hono<Env>()
     return c.body(null, 201);
   })
   .delete("/:id", async (c) => {
-    const gone = await pool.query("DELETE FROM passkeys WHERE id = $1 AND user_id = $2", [c.req.param("id").slice(0, 1400), c.get("userId")]);
-    if (!gone.rowCount) throw notFound();
+    const gone = await audited(c.get("userId"), "passkey.remove", c.get("requestId"), "DELETE FROM passkeys WHERE id = $1 AND user_id = $2", [c.req.param("id").slice(0, 1400), c.get("userId")]);
+    if (!gone) throw notFound();
     return c.body(null, 204);
   });

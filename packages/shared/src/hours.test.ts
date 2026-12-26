@@ -21,6 +21,11 @@ describe("openAt", () => {
     expect(openAt("Mo 18:00-02:00; Tu 18:00-22:00", at("01:00"))).toBe(false);
     expect(openAt("Mo 18:00-02:00; Tu off", at("01:00"))).toBe(false);
     expect(openAt("Mo-Su,PH 09:00-17:00", at("10:00"))).toBe(true);
+    // open on holidays too: outside those days the answer is unknown during the hours, closed after them
+    expect(openAt("Mo,PH 09:00-17:00", at("10:00"))).toBeUndefined();
+    expect(openAt("Mo,PH 09:00-17:00", at("20:00"))).toBe(false);
+    expect(openAt("Mo,PH 09:00-17:00; Mo,PH 09:00-12:00", at("14:00"))).toBe(false);
+    expect(openAt("Mo,PH 09:00-17:00; 09:00-12:00", at("14:00"))).toBe(false);
   });
 
   it("says unknown rather than guess", () => {

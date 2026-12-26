@@ -4,6 +4,7 @@ import { explain, openAt, rank, WEIGHTS, type Candidate, type Category } from "@
 import { pool } from "./db";
 import { perIp, Problem, type Env } from "./http";
 import { PHOTO_FRESH_DAYS } from "./photos";
+import { webUrl } from "./places";
 
 const flag = z.literal("1").optional();
 
@@ -66,13 +67,13 @@ export const discover = new Hono<Env>().get("/discover", perIp("discover", 60), 
       ORDER BY CASE WHEN $16::boolean THEN false ELSE r.reviews IS NULL END, distance, id LIMIT $9`,
     [f.lng, f.lat, f.category, f.radius, like, Boolean(f.open_now || f.closed_now), Boolean(f.open_24h), Boolean(f.veg),
       // "open now" is decided in code, so read every candidate with hours before cutting to 500
-      f.open_now || f.closed_now || f.phone ? 20_000 : 500,
+      f.open_now || f.closed_now || f.phone || f.website ? 20_000 : 500,
       Boolean(f.wheelchair), Boolean(f.wifi), Boolean(f.outdoor), Boolean(f.phone), Boolean(f.website), Boolean(f.reviewed), f.sort === "nearest"],
   );
   const now = new Date();
   const items: (Candidate & Row)[] = found.rows
     .map((r) => ({ ...r, distanceM: r.distance, openNow: openAt(r.tags.opening_hours, now) }))
-    .filter((r) => (!f.open_now || r.openNow === true) && (!f.closed_now || r.openNow === false) && (!f.phone || phone(r.tags) !== null))
+    .filter((r) => (!f.open_now || r.openNow === true) && (!f.closed_now || r.openNow === false) && (!f.phone || phone(r.tags) !== null) && (!f.website || webUrl(r.tags.website ?? r.tags["contact:website"]) !== null))
     .slice(0, 500);
   // reviewed places are ordered by their standing; everything else keeps the ranking by distance and opening
   // "rating" is the same standing that orders reviewed places, so one 5-star review does not beat a hundred 4-star ones

@@ -303,6 +303,8 @@ CREATE TABLE audit_log (
   request_id text,
   at         timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX IF NOT EXISTS audit_log_user_idx ON audit_log (user_id, at);
+CREATE INDEX IF NOT EXISTS audit_log_at_idx ON audit_log (at);
 
 -- ---------- row level security ----------
 -- Second wall behind the API's own membership checks. The API connects as a normal role (not the table

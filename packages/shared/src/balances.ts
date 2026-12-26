@@ -32,24 +32,37 @@ export function netBalances(expenses: LedgerExpense[], settlements: Transfer[] =
   return net;
 }
 
-/** Greedy: biggest debtor pays biggest creditor. At most n-1 transfers; not always the true minimum. */
-export function simplifyDebts(net: Record<string, number>): Transfer[] {
-  const rows = Object.entries(net).filter(([, v]) => v !== 0);
-  if (rows.reduce((a, [, v]) => a + BigInt(v), 0n) !== 0n) throw new LedgerError("balances do not net to zero");
-  const order = (a: [string, number], b: [string, number]) => Math.abs(b[1]) - Math.abs(a[1]) || (a[0] < b[0] ? -1 : 1);
-  const cred = rows.filter(([, v]) => v > 0).sort(order);
-  const debt = rows.filter(([, v]) => v < 0).sort(order);
-  const out: Transfer[] = [];
-  while (cred.length && debt.length) {
-    const c = cred[0]!, d = debt[0]!;
-    const amount = Math.min(c[1], -d[1]);
-    out.push({ from: d[0], to: c[0], amount });
-    c[1] -= amount;
-    d[1] += amount;
-    if (c[1] === 0) cred.shift();
-    if (d[1] === 0) debt.shift();
-    cred.sort(order);
-    debt.sort(order);
+export type Bill = { id: string; title: string; paidBy: string; shares: Record<string, number> };
+/** A positive line adds to what `from` owes; a negative one takes away (a bill the other way, or money already paid). */
+export type Line = { id: string; title: string; amount: number; payment: boolean };
+export type Direct = Transfer & { lines: Line[] };
+
+/**
+ * Who pays whom, bill by bill: a person owes the one who paid for their share. Amounts are set off only
+ * between the same two people, so a debt is never moved to someone else.
+ */
+export function directSettlements(bills: Bill[], payments: (Transfer & { id: string })[] = []): Direct[] {
+  const pairs = new Map<string, { a: string; b: string; lines: Line[] }>();
+  // `debtor` owes `creditor` this much more; the pair keeps it as seen from a to b
+  const owe = (debtor: string, creditor: string, amount: number, id: string, title: string, payment: boolean) => {
+    assertMinor(amount, "amount");
+    if (debtor === creditor || amount === 0) return;
+    const [a, b] = debtor < creditor ? [debtor, creditor] : [creditor, debtor];
+    const key = JSON.stringify([a, b]);
+    const pair = pairs.get(key) ?? { a, b, lines: [] };
+    pairs.set(key, pair);
+    pair.lines.push({ id, title, amount: debtor === a ? amount : -amount, payment });
+  };
+  for (const e of bills) for (const [member, share] of Object.entries(e.shares)) owe(member, e.paidBy, share, e.id, e.title, false);
+  // money from X to Y counts like Y owing X
+  for (const p of payments) owe(p.to, p.from, p.amount, p.id, "Already paid", true);
+
+  const out: Direct[] = [];
+  for (const { a, b, lines } of pairs.values()) {
+    const sum = lines.reduce((total, l) => total + l.amount, 0);
+    assertMinor(sum, "balance");
+    if (sum > 0) out.push({ from: a, to: b, amount: sum, lines });
+    if (sum < 0) out.push({ from: b, to: a, amount: -sum, lines: lines.map((l) => ({ ...l, amount: -l.amount })) });
   }
-  return out;
+  return out.sort((x, y) => (x.from === y.from ? (x.to < y.to ? -1 : 1) : x.from < y.from ? -1 : 1));
 }

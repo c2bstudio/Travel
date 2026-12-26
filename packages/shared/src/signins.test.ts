@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SignInLeft, signIns } from "./signins";
+import { SignInLeft, signIns, swapIn } from "./signins";
 
 /** A store whose claim or token write waits until the test lets it go. */
 function phone() {
@@ -48,6 +48,27 @@ describe("sign-ins", () => {
     await release();
     await refused;
     expect(state.token).toBe("");
+  });
+
+  it("replaces nothing when the screen is left after the check, while the new store is written", async () => {
+    const gate = signIns();
+    const did: string[] = [];
+    let written = () => {};
+    const done = gate.begin()({
+      claim: (wanted) => swapIn({
+        write: () => new Promise<void>((go) => (written = go)),
+        move: async () => void did.push("replaced"),
+        discard: () => void did.push("discarded"),
+      }, wanted),
+      keep: async () => void did.push("kept"),
+      drop: async () => {},
+    });
+    const refused = expect(done).rejects.toThrow(SignInLeft);
+    await new Promise((r) => setTimeout(r));
+    gate.abandon();
+    written();
+    await refused;
+    expect(did).toEqual(["discarded"]);
   });
 
   it("removes a token from a write that failed, trying the removal twice", async () => {

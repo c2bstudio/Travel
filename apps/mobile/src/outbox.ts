@@ -4,6 +4,7 @@
 import { AESEncryptionKey, aesDecryptAsync, aesEncryptAsync, AESSealedData } from "expo-crypto";
 import { File, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
+import { swapIn } from "@trailmate/shared/signins";
 
 export type Queued = { path: string; data: unknown; label: string };
 type Store = { user: string; copies: Record<string, unknown>; queue: Queued[]; refused: string[] };
@@ -53,7 +54,8 @@ async function read(): Promise<Store> {
   return { ...empty(), ...(JSON.parse(text) as Partial<Store>) };
 }
 
-function change<T>(edit: (store: Store) => T): Promise<T> {
+/** `wanted` is asked again just before the store is replaced. */
+function change<T>(edit: (store: Store) => T, wanted = () => true): Promise<T> {
   const next = chain.then(async () => {
     // finish an interrupted move first, so the only good copy is never written over
     if (!file().exists && draft().exists && !plain().some((f) => f.exists)) await draft().move(file());
@@ -62,8 +64,11 @@ function change<T>(edit: (store: Store) => T): Promise<T> {
     // written beside, then moved into place, so a stopped app never leaves half a file
     const next = draft();
     const locked = await aesEncryptAsync(new TextEncoder().encode(JSON.stringify(store)), (await key(true))!);
-    await next.write(await locked.combined());
-    await next.move(file(), { overwrite: true });
+    await swapIn({
+      write: async () => next.write(await locked.combined()),
+      move: () => next.move(file(), { overwrite: true }),
+      discard: () => next.delete(),
+    }, wanted);
     for (const f of plain()) if (f.exists) f.delete();
     return out;
   });
@@ -91,7 +96,7 @@ export const claim = (user: string, wanted: () => boolean = () => true) => chang
   generation++;
   // a store with no owner holds only that notice
   Object.assign(s, empty(), { user }, s.user ? {} : { refused: s.refused });
-});
+}, wanted);
 
 /** A bill the server refused stays listed until a screen has shown it. */
 export const refuse = (item: Queued, at = generation) => change((s) => {

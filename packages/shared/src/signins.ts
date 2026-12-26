@@ -6,6 +6,16 @@ export class SignInLeft extends Error {
   }
 }
 
+/** Writes beside, then moves into place. Nothing is replaced once the change is no longer wanted. */
+export async function swapIn(draft: { write(): Promise<unknown>; move(): Promise<unknown>; discard(): void }, wanted: () => boolean) {
+  await draft.write();
+  if (!wanted()) {
+    draft.discard(); // left behind, it could be read as the only copy
+    throw new SignInLeft();
+  }
+  await draft.move(); // the point of no return
+}
+
 type Stores = {
   /** Hands the saved data to this account. It asks `wanted` at the moment of the change, and throws instead of changing. */
   claim(wanted: () => boolean): Promise<unknown>;

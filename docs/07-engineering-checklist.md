@@ -138,3 +138,5 @@ The project `CLAUDE.md` restates the user's global rules (endpoint order, cookie
 - "Zero net" is not "nothing to pay": payments between pairs can remain.
 - A check before an await does not cover it. Ask again inside the step that writes, and store one sign-in at a time.
 - Results of the last search are cleared when the words change, not when the next answer arrives.
+- A copy saved before a rule changed is not offered for action under the new rule.
+- Whatever deletes a notice (signing out) first says that it has not been read, with no names or sums where it shows over the app lock.

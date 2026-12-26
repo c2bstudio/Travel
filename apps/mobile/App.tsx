@@ -24,7 +24,7 @@ import { FilterScreen, List } from "./src/List";
 import { Place, Reviews, WriteReview } from "./src/Place";
 import type { AppRoutes } from "./src/places";
 import { Onboarding } from "./src/Onboarding";
-import { forget, recall, remember, waiting } from "./src/outbox";
+import { forget, recall, refusals, remember, waiting } from "./src/outbox";
 import { useReducedMotion } from "./src/ui";
 
 const Stack = createNativeStackNavigator<AuthRoutes>();
@@ -71,8 +71,12 @@ export default function App() {
 
   const signOut = async () => {
     const unsent = await waiting().then((q) => q.length, () => -1); // -1: they cannot be read
-    if (unsent) {
-      const go = await new Promise<boolean>((done) => ask("Bills not sent yet", unsent < 0 ? "Bills waiting on this phone could not be read. They will be lost if you sign out now." : `${unsent} will be lost if you sign out now.`, [
+    // a notice nobody has acknowledged would go with the sign-out. No names or sums: this can show over the lock
+    const unread = await refusals().then((r) => r.length, () => -1); // -1: it cannot be read
+    if (unsent || unread) {
+      const lost = !unsent ? "" : unsent < 0 ? "Bills waiting on this phone could not be read. They will be lost if you sign out now." : `${unsent} will be lost if you sign out now.`;
+      const unsaved = unread < 0 ? "The list of bills that were not saved could not be read. Signing out deletes it." : unread ? "Some bills were not saved and you have not confirmed the notice. To read it, stay signed in and open Trips." : "";
+      const go = await new Promise<boolean>((done) => ask(unsent ? "Bills not sent yet" : "Bills not saved", [lost, unsaved].filter(Boolean).join("\n\n"), [
         { text: "Stay signed in", style: "cancel", onPress: () => done(false) },
         { text: "Sign out", style: "destructive", onPress: () => done(true) },
       ], { onDismiss: () => done(false), overLock: true }));

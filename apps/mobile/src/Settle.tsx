@@ -15,6 +15,8 @@ export function Settle({ navigation, route }: NativeStackScreenProps<AppRoutes, 
   const { data, error, reload } = useTrip(id);
   const { busy, message, setMessage, run } = useAction();
   const trip = data?.trip;
+  // a copy saved by an earlier version has sums that moved debts between people: nothing is offered from it
+  const old = trip !== undefined && !trip.breakdown;
 
   const markPaid = (t: TripView["transfers"][number], words: string) =>
     ask("Record as paid?", `${words}. Do this only once the money has arrived.`, [
@@ -38,10 +40,10 @@ export function Settle({ navigation, route }: NativeStackScreenProps<AppRoutes, 
           {data.queued.length ? <Text style={s.message}>{`Not counted yet, waiting to be sent: ${data.queued.map((q) => q.label).join(", ")}`}</Text> : null}
           {data.offline || data.queued.length ? <Button title="Try to connect" small onPress={() => void reload()} /> : null}
           <Text accessibilityRole="header" style={s.title}>
-            {trip.transfers.length === 0 ? "Everyone is even" : `${money(trip.transfers.reduce((sum, t) => sum + t.amount, 0))} still to pay`}
+            {old ? "Connect to see who pays whom" : trip.transfers.length === 0 ? "Everyone is even" : `${money(trip.transfers.reduce((sum, t) => sum + t.amount, 0))} still to pay`}
           </Text>
           {error || message ? <Text accessibilityLiveRegion="polite" style={s.message}>{message || error}</Text> : null}
-          {trip.transfers.map((t) => {
+          {(old ? [] : trip.transfers).map((t) => {
             const to = trip.members.find((m) => m.id === t.to);
             const words = `${nameOf(trip, t.from)} ${t.from === trip.me ? "pay" : "pays"} ${t.to === trip.me ? "you" : nameOf(trip, t.to)} ${money(t.amount)}`;
             const link = t.from === trip.me && to?.upi ? upiLink(to.upi, to.name, t.amount) : null;

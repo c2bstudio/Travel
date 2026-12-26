@@ -149,6 +149,9 @@ erDiagram
 - A row that names a trip member also carries the trip id (composite foreign key).
 - `places.google_place_id` may be kept; Google ratings and reviews are never stored. `google_usage` counts paid calls per day.
 - Full definitions: `db/schema.sql` and `db/migrations/`.
+- Every table has `created_at` and `updated_at` (set by the database). Rows older than migration 009 show the time it ran.
+- `audit_log` records sign-ins and account changes (action names only) and is trimmed after one year. Trip and money changes are not logged in it yet.
+- Deleting a trip, stop, review or saved place sets `deleted_at`; the daily clean-up removes it after 30 days. Account deletion still removes rows at once.
 
 **Scaling:** indexes (already on every foreign key, plus a geographic index), then a bigger server, then a read replica for place search. No sharding at these sizes.
 
@@ -225,15 +228,15 @@ Base `/v1`, JSON, errors as `application/problem+json`. "User" means a session t
 | `POST /auth/logout`, `GET /auth/me` | user | 120/min user | | built |
 | `POST /auth/passkey/options`, `POST /auth/passkey` | none | 20 and 10/min IP | passkey sign-in | built, needs domain for the app |
 | `/account/passkeys` (GET, POST, DELETE `:id`) | user | password again to add | | built |
-| `POST /account/password`, `/sign-out-everywhere`, `/delete`; `GET /account/export` | user | 5 re-checks/5 min | | built |
+| `POST /account/password`, `/sign-out-others`, `/sign-out-everywhere`, `/delete`; `GET /account/export` | user | 5 re-checks/5 min | | built |
 | `GET /discover` | none | 60/min IP | ranked places near a point | built |
 | `GET /suggest`, `GET /search` | none | 180 and 30/min IP | type-ahead, place names | built |
 | `GET /places/near`, `GET /places/:id`, `GET /places/:id/photo` | none | 120, 120, 240/min IP | details and photo | built |
 | `GET /places/:id/google` | user | 30/min IP, 40/day user, 220/day total | rating, hours, reviews | written, not yet proven with a real key |
 | `GET, PUT /me/preferences` | user | 120/min | onboarding answers | built |
 | `GET /me/summary`, `/me/saved`; `PUT, DELETE /me/saved/:id` | user | 60 saves/min | | built |
-| `GET /me/places/:id`, `PUT, DELETE /me/places/:id/review`, `POST /me/reviews/:id/report` | user | 10 reviews/min, 10 reports/h | | built |
-| `GET, POST /trips`; `GET, PATCH, DELETE /trips/:id` | member (owner to change) | 10 new/min | | built |
+| `GET /me/places/:id`, `PUT, DELETE /me/places/:id/review`, `POST /me/reviews/:id/report` | user | 10 reviews/min, 10 reports/h | the GET also lists your trips that hold the place | built |
+| `GET, POST /trips`; `GET, PATCH, DELETE /trips/:id` | member (owner to change) | 10 new/min | PATCH takes a name, or both dates (60 days at most) | built |
 | `POST /trips/:id/invite`, `POST /join`, `POST /trips/:id/guests` | member | 10 joins/min | | built |
 | `GET /account/sessions`, `DELETE /account/sessions/:id` | user | 120/min | signed-in devices; only your own rows match | built |
 | `POST /account/export` | user | 5/hour | the data download, sealed (`GET` stays for the web) | built |

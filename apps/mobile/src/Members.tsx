@@ -1,7 +1,8 @@
 // Who is on the trip and how to get more people in [18].
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useState } from "react";
-import { Alert, Share, StyleSheet, Text, View } from "react-native";
+import { Share, StyleSheet, Text, View } from "react-native";
+import { ask } from "./Dialog";
 import { api } from "./api";
 import type { AppRoutes } from "./places";
 import { useTrip, type Member } from "./trip-data";
@@ -24,7 +25,7 @@ export function Members({ navigation, route }: NativeStackScreenProps<AppRoutes,
 
   const remove = (member: Member) => {
     const self = member.id === trip?.me;
-    Alert.alert(self ? "Leave this trip?" : `Remove ${member.name}?`, "Someone who is part of a bill or payment cannot be removed.", [
+    ask(self ? "Leave this trip?" : `Remove ${member.name}?`, "Someone who is part of a bill or payment cannot be removed.", [
       { text: "Cancel", style: "cancel" },
       { text: self ? "Leave" : "Remove", style: "destructive", onPress: () => void run(async () => {
         await api(`/trips/${id}/members/${member.id}`, "DELETE");

@@ -24,7 +24,7 @@ app.use(async (c, next) => {
   c.set("requestId", randomUUID());
   await next();
   c.header("x-request-id", c.get("requestId"));
-  if (c.res.status >= 400) console.warn(JSON.stringify({ requestId: c.get("requestId"), status: c.res.status, method: c.req.method }));
+  if (c.res.status >= 400) console.warn(JSON.stringify({ requestId: c.get("requestId"), status: c.res.status, method: c.req.method, path: c.req.path }));
 });
 
 app.use(

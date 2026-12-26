@@ -3,11 +3,12 @@ import { usePreventRemove } from "@react-navigation/native";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { Image } from "expo-image";
 import { useEffect, useRef, useState } from "react";
-import { Alert, Animated, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Animated, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ask } from "./Dialog";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { recall } from "./outbox";
 import { api } from "./api";
-import { CATEGORIES, km, open, useLoad, usePhoto, type AppRoutes, type Detail, type Google, type Mine } from "./places";
+import { CATEGORIES, km, open, useLoad, usePhoto, type AppRoutes, type Detail, type Google, type InTrip, type Mine } from "./places";
 import { Button, colors, Empty, font, Header, Icon, Press, s, useAction, useReducedMotion } from "./ui";
 
 export function Place({ navigation, route }: NativeStackScreenProps<AppRoutes, "Place">) {
@@ -22,6 +23,18 @@ export function Place({ navigation, route }: NativeStackScreenProps<AppRoutes, "
   const [trips, setTrips] = useState<{ id: string; name: string }[]>(); // shown once "Add to a trip" is pressed
   const { busy, message, setMessage, run } = useAction();
   useEffect(() => { if (mine.data) setSaved(mine.data.saved); }, [mine.data]);
+
+  const removeFrom = (t: InTrip) => ask(`Remove from ${t.name}?`, t.items.length > 1 ? `All ${t.items.length} stops here leave the plan. The place itself stays.` : "It leaves the plan. The place itself stays.", [
+    { text: "Keep", style: "cancel" },
+    { text: "Remove", style: "destructive", onPress: () => void run(async () => {
+      try {
+        for (const item of t.items) await api(`/trips/${t.id}/items/${item}`, "DELETE");
+        setMessage(`Removed from ${t.name}`);
+      } finally {
+        mine.reload(); // part of it may have gone before a failure
+      }
+    }) },
+  ]);
 
   const p = place.data;
   if (!p) {
@@ -82,7 +95,14 @@ export function Place({ navigation, route }: NativeStackScreenProps<AppRoutes, "
           <Button title={count ? `Reviews (${count})` : "Reviews"} onPress={() => navigation.navigate("Reviews", { id, name: p.name })} />
         </View>
         {mine.error ? <Button title="Could not load your saved and review state. Try again" onPress={mine.reload} /> : null}
-        <Button title="Add to a trip" disabled={busy} onPress={() => run(async () => setTrips((await api<{ trips: { id: string; name: string }[] }>("/me/summary")).trips))} />
+        {mine.data?.trips.map((t) => <Button key={t.id} title={`Remove from ${t.name}`} icon="trash-2" disabled={busy} onPress={() => removeFrom(t)} />)}
+        {mine.data ? <Button title={mine.data.trips.length ? "Add to another trip" : "Add to a trip"} link={mine.data.trips.length > 0} disabled={busy}
+          onPress={() => run(async () => {
+            const all = (await api<{ trips: { id: string; name: string }[] }>("/me/summary")).trips;
+            const others = all.filter((t) => !mine.data?.trips.some((had) => had.id === t.id));
+            if (all.length && !others.length) setMessage("It is already in all your trips");
+            else setTrips(others);
+          })} /> : null}
         {trips ? (
           <View style={s.row}>
             {trips.length ? trips.map((t) => <Button key={t.id} title={t.name} label={`Add to ${t.name}`} disabled={busy} onPress={() => run(async () => {
@@ -90,6 +110,7 @@ export function Place({ navigation, route }: NativeStackScreenProps<AppRoutes, "
               await api(`/trips/${t.id}/items`, "POST", { placeId: id, day: at?.trip === t.id ? at.day : 0 });
               setTrips(undefined);
               setMessage(`Added to ${t.name}`);
+              mine.reload();
             })} />) : <Text style={s.muted}>Start a trip first, on the Trips tab.</Text>}
           </View>
         ) : null}
@@ -207,14 +228,14 @@ export function WriteReview({ navigation, route }: NativeStackScreenProps<AppRou
   const dirty = had !== undefined && (rating !== (had?.rating ?? 0) || body.trim() !== (had?.body ?? ""));
   usePreventRemove(!done && (dirty || busy && had !== undefined), ({ data }) => {
     if (busy) return; // wait for the save to answer
-    Alert.alert("Leave without posting?", "What you wrote will be lost.", [
+    ask("Leave without posting?", "What you wrote will be lost.", [
       { text: "Stay", style: "cancel" },
       { text: "Leave", style: "destructive", onPress: () => navigation.dispatch(data.action) },
     ]);
   });
   useEffect(() => { if (done) navigation.goBack(); }, [done, navigation]);
 
-  const remove = () => Alert.alert("Delete your review?", "It cannot be brought back.", [
+  const remove = () => ask("Delete your review?", "It cannot be brought back.", [
     { text: "Keep it", style: "cancel" },
     { text: "Delete", style: "destructive", onPress: () => void run(async () => { await api(`/me/places/${id}/review`, "DELETE"); setDone(true); }) },
   ]);

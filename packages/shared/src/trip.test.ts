@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDays, billSplit, dateRange, dayCount, dayName, dayRoute, paymentSeed, upiLink, uuidFrom } from "./trip";
+import { tally, addDays, billSplit, dateRange, dayCount, dayName, dayRoute, paymentSeed, upiLink, uuidFrom } from "./trip";
 
 describe("trip helpers", () => {
   it("builds a UPI link with an exact amount", () => {
@@ -55,5 +55,22 @@ describe("payment id", () => {
   });
   it("is laid out as a UUID", () => {
     expect(uuidFrom("0123456789abcdef".repeat(4))).toBe("01234567-89ab-4def-8123-456789abcdef");
+  });
+});
+
+describe("tally", () => {
+  const bill = (amount: number, paidBy: string, shares: Record<string, number>, voided = false) => ({ amount, paidBy, shares, voided });
+  const bills = [
+    bill(80000, "kavin", { me: 26667, kumar: 26666, kavin: 26667 }),
+    bill(100000, "kumar", { me: 50000, kumar: 50000 }),
+    bill(10000, "me", { me: 5000, kumar: 5000 }),
+    bill(99900, "me", { kumar: 99900 }, true),
+  ];
+  it("adds up to the balances shown, leaving voided bills out", () => {
+    expect(tally(["me", "kumar", "kavin"], bills, []).map((r) => r.net)).toEqual([-71667, 18334, 53333]);
+  });
+  it("counts money already paid back", () => {
+    const [me, , kavin] = tally(["me", "kumar", "kavin"], bills, [{ from: "me", to: "kavin", amount: 53333 }]);
+    expect([me!.net, kavin!.net]).toEqual([-18334, 0]);
   });
 });

@@ -270,8 +270,103 @@ describe("api", () => {
     expect((await call("/auth/reset", "", "POST", { token: resetLink, password: "yet another long phrase" })).status).toBe(401);
 
     const second = (await login(next)).cookie;
+    expect((await send(me.cookie, "POST", "/account/sign-out-others", {})).status).toBe(204);
+    expect([(await send(me.cookie, "GET", "/trips")).status, (await send(second, "GET", "/trips")).status]).toEqual([200, 401]);
+    const third = (await login(next)).cookie;
     expect((await send(me.cookie, "POST", "/account/sign-out-everywhere", {})).status).toBe(204);
-    expect([(await send(me.cookie, "GET", "/trips")).status, (await send(second, "GET", "/trips")).status]).toEqual([401, 401]);
+    expect([(await send(me.cookie, "GET", "/trips")).status, (await send(third, "GET", "/trips")).status]).toEqual([401, 401]);
+  });
+
+  it("logs account actions once, without values, and keeps the log after the account is gone", async () => {
+    const me = await user("Log");
+    const id = (await pool.query<{ id: string }>("SELECT id FROM users WHERE email = $1", [me.email])).rows[0]!.id;
+    const logged = async () => (await pool.query<{ action: string; target: string | null; request_id: string }>("SELECT action, target, request_id FROM audit_log WHERE user_id = $1 ORDER BY id", [id])).rows;
+    const next = "seven quiet herons";
+
+    expect((await call("/account/password", me.cookie, "POST", { current: "not it at all", password: next })).status).toBe(403);
+    expect((await call("/account/password", me.cookie, "POST", { current: PASSWORD, password: next })).status).toBe(204);
+    // nothing to end, so nothing to log
+    expect((await call("/account/sign-out-others", me.cookie, "POST", {})).status).toBe(204);
+    expect((await call("/account/delete", me.cookie, "POST", { password: next })).status).toBe(204);
+
+    const rows = await logged();
+    expect(rows.map((r) => r.action)).toEqual(["account.signup", "account.verify", "session.start", "password.change", "account.delete"]);
+    expect(rows.every((r) => r.request_id)).toBe(true);
+    expect(JSON.stringify(rows)).not.toContain(me.email);
+    expect(JSON.stringify(rows)).not.toContain(next);
+
+    await pool.query("UPDATE audit_log SET at = now() - interval '13 months' WHERE user_id = $1", [id]);
+    await purge();
+    expect(await logged()).toEqual([]);
+  });
+
+  it("stamps a changed row", async () => {
+    const me = await user("Stamp");
+    const stamp = async () => (await pool.query<{ at: string }>("SELECT updated_at::text AS at FROM users WHERE email = $1", [me.email])).rows[0]!.at;
+    const before = await stamp();
+    await pool.query("UPDATE users SET name = 'Stamped' WHERE email = $1", [me.email]);
+    expect(await stamp() > before).toBe(true);
+  });
+
+  it("hides what was deleted everywhere, keeps it 30 days, then removes it", async () => {
+    const me = await user("Gone");
+    const as = (path: string, method = "GET", data?: unknown) => call(path, me.cookie, method, data);
+    const userId = (await pool.query<{ id: string }>("SELECT id FROM users WHERE email = $1", [me.email])).rows[0]!.id;
+    const place = (await pool.query<{ id: string }>(
+      "INSERT INTO places (osm_type, osm_id, name, category, geom) VALUES ('n', $1, 'Soft delete cafe', 'restaurant', ST_MakePoint(73.8, 15.5)) RETURNING id", [Date.now()])).rows[0]!.id;
+    const count = async (sql: string) => Number((await pool.query<{ n: string }>(sql, [userId])).rows[0]!.n);
+
+    // saved place
+    await as(`/me/saved/${place}`, "PUT", {});
+    expect((await as(`/me/saved/${place}`, "DELETE")).status).toBe(204);
+    expect((await as("/me/saved")).json.places).toEqual([]);
+    expect((await as(`/me/places/${place}`)).json.saved).toBe(false);
+    expect((await as("/me/summary")).json.saved).toBe(0);
+    expect(await count("SELECT count(*) AS n FROM saved_places WHERE user_id = $1 AND deleted_at IS NOT NULL")).toBe(1);
+    await as(`/me/saved/${place}`, "PUT", {});
+    expect((await as("/me/saved")).json.places).toHaveLength(1);
+    await as(`/me/saved/${place}`, "DELETE");
+
+    // review
+    await as(`/me/places/${place}/review`, "PUT", { rating: 2, body: "Gone soon" });
+    expect((await as(`/me/places/${place}/review`, "DELETE")).status).toBe(204);
+    const page = (await as(`/places/${place}`)).json;
+    expect([page.reviewCount, page.reviews]).toEqual([0, []]);
+    expect((await as(`/me/places/${place}`)).json.review).toBeNull();
+    await as(`/me/places/${place}/review`, "PUT", { rating: 5 });
+    expect((await as(`/places/${place}`)).json.reviewCount).toBe(1);
+    await as(`/me/places/${place}/review`, "DELETE");
+
+    // a stop, then the whole trip
+    const id = (await as("/trips", "POST", { name: "Soon gone", displayName: "Gone" })).json.id as string;
+    await as(`/trips/${id}/items`, "POST", { placeId: place, day: 0 });
+    const item = (await as(`/trips/${id}`)).json.items[0].id as string;
+    expect((await as(`/trips/${id}/items/${item}`, "DELETE")).status).toBe(204);
+    expect((await as(`/trips/${id}/items/${item}`, "DELETE")).status).toBe(404);
+    expect((await as(`/trips/${id}`)).json.items).toEqual([]);
+    expect((await as(`/me/places/${place}`)).json.trips).toEqual([]);
+    const invite = (await as(`/trips/${id}/invite`, "POST", {})).json.token as string;
+    expect((await as(`/trips/${id}`, "DELETE")).status).toBe(204);
+    expect((await as(`/trips/${id}`)).status).toBe(404);
+    expect((await as(`/trips/${id}`, "PATCH", { name: "Back" })).status).toBe(404);
+    expect((await as(`/trips/${id}/guests`, "POST", { displayName: "X" })).status).toBe(404);
+    expect((await as("/trips")).json.trips).toEqual([]);
+    expect((await as("/me/summary")).json.trips).toEqual([]);
+    const friend = await user("Late");
+    expect((await call("/join", friend.cookie, "POST", { token: invite, displayName: "Late" })).status).toBe(404);
+
+    const exported = (await as("/account/export")).json;
+    expect(exported.trips[0].deleted_at).toBeTruthy();
+
+    await purge(); // too soon
+    expect(await count("SELECT count(*) AS n FROM trips WHERE owner_id = $1")).toBe(1);
+    await pool.query("UPDATE trips SET deleted_at = now() - interval '31 days' WHERE owner_id = $1", [userId]);
+    await pool.query("UPDATE reviews SET deleted_at = now() - interval '31 days' WHERE user_id = $1", [userId]);
+    await pool.query("UPDATE saved_places SET deleted_at = now() - interval '31 days' WHERE user_id = $1", [userId]);
+    await purge();
+    for (const table of ["SELECT count(*) AS n FROM trips WHERE owner_id = $1", "SELECT count(*) AS n FROM reviews WHERE user_id = $1", "SELECT count(*) AS n FROM saved_places WHERE user_id = $1"]) {
+      expect(await count(table)).toBe(0);
+    }
   });
 
   it("lets owners edit trips and members leave, but never drops someone who is in a bill", async () => {
@@ -288,6 +383,13 @@ describe("api", () => {
     const placeId = (await pool.query<{ id: string }>("SELECT id FROM places WHERE osm_id = 30001")).rows[0]!.id;
     for (let i = 0; i < 2; i++) expect((await send(friend.cookie, "POST", `/trips/${tripId}/items`, { placeId, day: 0 })).status).toBe(201);
     const items = async () => (await view()).items as { id: string; day: number }[];
+    const inTrips = async (cookie: string) => ((await (await send(cookie, "GET", `/me/places/${placeId}`)).json()) as { trips: { id: string; items: string[] }[] }).trips;
+    expect((await inTrips(friend.cookie)).map((t) => [t.id, t.items.length])).toEqual([[tripId, 2]]);
+    expect(await inTrips(outsider.cookie)).toEqual([]);
+    expect((await send(friend.cookie, "PATCH", `/trips/${tripId}`, { startsOn: "2027-01-02", endsOn: "2027-01-04" })).status).toBe(403);
+    expect((await send(own.cookie, "PATCH", `/trips/${tripId}`, { startsOn: "2027-01-02" })).status).toBe(400);
+    expect((await send(own.cookie, "PATCH", `/trips/${tripId}`, { startsOn: "2027-01-02", endsOn: "2027-01-04" })).status).toBe(204);
+    expect((await view()).trip).toMatchObject({ name: "Old name", startsOn: "2027-01-02", endsOn: "2027-01-04" });
     const [first, second] = await items();
     await send(friend.cookie, "PATCH", `/trips/${tripId}/items/${second!.id}`, { move: "up" });
     expect((await items()).map((i) => i.id)).toEqual([second!.id, first!.id]);
@@ -401,7 +503,7 @@ describe("api", () => {
     expect(await get("/me/preferences", ann.cookie)).toEqual({ preferences: prefs });
     expect(await get("/me/preferences", bob.cookie)).toEqual({ preferences: null });
     expect(await get("/me/saved", bob.cookie)).toEqual({ places: [] });
-    expect(await get(`/me/places/${id}`, ann.cookie)).toEqual({ saved: true, review: { id: expect.any(String), rating: 4, body: "Good fish" } });
+    expect(await get(`/me/places/${id}`, ann.cookie)).toEqual({ saved: true, review: { id: expect.any(String), rating: 4, body: "Good fish" }, trips: [] });
     const shown = await get(`/places/${id}`);
     expect(shown).toMatchObject({ rating: 4, reviewCount: 1, stars: [0, 0, 0, 1, 0], reviews: [{ author: "Ann", rating: 4, body: "Good fish" }] });
     expect(JSON.stringify(shown)).not.toContain(ann.email);

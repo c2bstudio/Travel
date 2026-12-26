@@ -110,15 +110,31 @@ Profile, saved places, app lock, devices, data download, deletion, credits; pass
 
 | # | Phase 5 test | Expected |
 |---|---|---|
-| 1 | Security, turn on the fingerprint lock, close the app, open Trips | Fingerprint asked before balances |
+| 1 | Security, turn on the fingerprint lock, close the app, open it | Locked screen asks for the fingerprint; moving between screens does not ask again; a minute away asks again |
 | 2 | Sign in on the web too, then Security | Both listed; Remove signs the web out |
 | 3 | Change password with a wrong current one, then the right one | Refused, then changed; old password no longer works |
 | 4 | Download my data, pick a folder | trailmate-my-data.json is there |
 | 5 | Delete account on a test account | Back to the welcome screen; sign-in fails |
 
+**Changed after the first phone test:** the lock is asked when the app opens; the new password is typed twice; "Sign out other devices" keeps this phone signed in; the app's own dialog replaces the system alerts; Settle up shows how each balance adds up; trip dates can be added or changed later; a place already in a plan offers "Remove from" that trip; search suggests places nearby; the location question is explained first.
+
+| # | Retest | Expected |
+|---|---|---|
+| 1 | Change password, typing the new one differently the second time | Save stays off; then it saves and this phone stays signed in |
+| 2 | Sign in again with the new password after signing out | Accepted |
+| 3 | Tap a bill, then Void this bill | The app's own dialog both times |
+| 4 | Settle up, "How this adds up" | Each person's paid minus share equals what they get or owe |
+| 5 | On a trip with no dates, Add dates | Dates show on the trip and in the day plan |
+| 6 | Add a place to a trip, then Remove from it | The button changes each time; the plan matches |
+| 7 | Day plan, Add a place | Suggestions for Sights, Food, Stays and Views before typing |
+
 ## Phase 6: release
 
 Speed against the targets, security and accessibility review, certificate pinning, crash reporting, store listing, staged rollout.
+
+**Done on this computer:** discover under load, 500 searches, 25 at once: median 98 ms, p95 138 ms, against a target of 300 ms (no network in the figure). Dependency audit: 4 moderate advisories in Expo tooling, accepted until the next Expo release.
+
+**Waiting:** pinning, crash reporting, store listing and rollout need the domain, hosting and Play account. Cold start on a real phone and a screen reader pass are still to do.
 
 ## Needed from you
 

@@ -10,7 +10,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { confirm } from "./account";
 import { requireUser, sha256, startSession } from "./auth";
-import { pool } from "./db";
+import { audited, pool } from "./db";
 import { body, notFound, perIp, Problem, type Env } from "./http";
 
 const COOKIE = "__Host-wa";
@@ -61,11 +61,11 @@ async function register(c: Context<Env>, userId: string, response: z.infer<typeo
   }).catch(() => undefined);
   if (!result?.verified) throw new Problem(400, "Your device did not confirm the passkey");
   const made = result.registrationInfo.credential;
-  const saved = await pool.query(
+  const saved = await audited(userId, "passkey.add", c.get("requestId"),
     "INSERT INTO passkeys (id, user_id, public_key, counter, name) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING",
     [made.id, userId, Buffer.from(made.publicKey), made.counter, name],
   );
-  if (!saved.rowCount) throw new Problem(409, "That passkey is already added");
+  if (!saved) throw new Problem(409, "That passkey is already added");
 }
 
 async function loginOptions(c: Context<Env>) {
@@ -122,7 +122,7 @@ export const passkeys = new Hono<Env>()
     return c.body(null, 201);
   })
   .delete("/:id", async (c) => {
-    const gone = await pool.query("DELETE FROM passkeys WHERE id = $1 AND user_id = $2", [c.req.param("id").slice(0, 1400), c.get("userId")]);
-    if (!gone.rowCount) throw notFound();
+    const gone = await audited(c.get("userId"), "passkey.remove", c.get("requestId"), "DELETE FROM passkeys WHERE id = $1 AND user_id = $2", [c.req.param("id").slice(0, 1400), c.get("userId")]);
+    if (!gone) throw notFound();
     return c.body(null, 204);
   });

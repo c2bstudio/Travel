@@ -7,7 +7,7 @@ const PAGES = {
     ["Location", "Your position is used to show what is near you when you ask. It is not stored."],
     ["Who else receives something", "The map comes from OpenFreeMap. Photos load from Wikimedia. Words you search for a town are sent to OpenStreetMap. Start the day opens Google Maps with the places on your plan. Each of these sees your internet address."],
     ["Who can see what", "People on a trip see its plan, members and bills. Reviews are public and show your first name."],
-    ["How long", "Until you delete your account. Sessions and emailed links are removed when they expire, and sign-ups never confirmed after 7 days. Shared bills stay after you leave, under Former member."],
+    ["How long", "Until you delete your account. Sessions and emailed links are removed when they expire, and sign-ups never confirmed after 7 days. Sign-ins and account changes are logged, without passwords or other values, for one year; after you delete your account that log holds only a random number for you. A trip, stop, review or saved place you delete is hidden at once and removed for good after 30 days. Shared bills stay after you leave, under Former member."],
     ["Your choices", "Download your data or delete your account from Profile."],
     ["Contact", "A privacy contact will be named here before launch."],
   ]],

@@ -3,7 +3,8 @@ import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { usePreventRemove } from "@react-navigation/native";
 import * as Crypto from "expo-crypto";
 import { useRef, useState } from "react";
-import { Alert, StyleSheet, Text, TextInput, View } from "react-native";
+import { StyleSheet, Text, TextInput, View } from "react-native";
+import { ask } from "./Dialog";
 import { billSplit, parseMajor, splitExpense, type Mode } from "@trailmate/shared";
 import { ApiError, send } from "./api";
 import type { AppRoutes } from "./places";
@@ -28,7 +29,7 @@ export function AddBill({ navigation, route }: NativeStackScreenProps<AppRoutes,
 
   usePreventRemove(!saved && (busy || !!amount || !!title), ({ data: leaving }) => {
     if (busy) return; // wait for the save to answer
-    Alert.alert("Leave without saving?", "This bill will be lost.", [
+    ask("Leave without saving?", "This bill will be lost.", [
       { text: "Stay", style: "cancel" },
       { text: "Leave", style: "destructive", onPress: () => navigation.dispatch(leaving.action) },
     ]);

@@ -41,3 +41,15 @@ export async function inTransaction<T>(fn: (db: Db) => Promise<T>): Promise<T> {
     db.release();
   }
 }
+
+/** One line in the audit log: who did what and in which request, never the values. */
+export const audit = (db: pg.Pool | Db, userId: string, action: string, requestId: string, target: string | null = null) =>
+  db.query("INSERT INTO audit_log (user_id, action, target, request_id) VALUES ($1, $2, $3, $4)", [userId, action, target, requestId]);
+
+/** Makes one change and logs it in the same transaction. Nothing changed, nothing logged. */
+export const audited = (userId: string, action: string, requestId: string, sql: string, params: unknown[], target: string | null = null) =>
+  inTransaction(async (db) => {
+    const rows = (await db.query(sql, params)).rowCount ?? 0;
+    if (rows) await audit(db, userId, action, requestId, target);
+    return rows;
+  });

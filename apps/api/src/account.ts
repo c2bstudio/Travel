@@ -3,7 +3,7 @@ import { deleteCookie } from "hono/cookie";
 import { z } from "zod";
 import { passwordProblem } from "../public/password.js";
 import { COOKIE, hashPassword, IDLE, requireUser, sessionToken, sha256, verifyPassword } from "./auth";
-import { inTransaction, pool } from "./db";
+import { audit, audited, inTransaction, pool } from "./db";
 import { body, limit, Problem, type Env } from "./http";
 
 const secret = z.string().min(1).max(200);
@@ -36,11 +36,17 @@ export const account = new Hono<Env>()
       // every other device signs in again; a pending reset link stops working
       await db.query("DELETE FROM sessions WHERE user_id = $1 AND id_hash <> $2", [userId, sha256(sessionToken(c)!)]);
       await db.query("DELETE FROM email_tokens WHERE user_id = $1", [userId]);
+      await audit(db, userId, "password.change", c.get("requestId"));
     });
     return c.body(null, 204);
   })
+  // the phone's button: every session but the one asking
+  .post("/sign-out-others", async (c) => {
+    await audited(c.get("userId"), "session.end_others", c.get("requestId"), "DELETE FROM sessions WHERE user_id = $1 AND id_hash <> $2", [c.get("userId"), sha256(sessionToken(c)!)]);
+    return c.body(null, 204);
+  })
   .post("/sign-out-everywhere", async (c) => {
-    await pool.query("DELETE FROM sessions WHERE user_id = $1", [c.get("userId")]);
+    await audited(c.get("userId"), "session.end_all", c.get("requestId"), "DELETE FROM sessions WHERE user_id = $1", [c.get("userId")]);
     deleteCookie(c, COOKIE, { path: "/", secure: true });
     return c.body(null, 204);
   })
@@ -56,7 +62,7 @@ export const account = new Hono<Env>()
   .delete("/sessions/:id", async (c) => {
     const id = z.uuid().safeParse(c.req.param("id"));
     if (!id.success) throw new Problem(400, "Check the values sent");
-    await pool.query("DELETE FROM sessions WHERE id = $1 AND user_id = $2", [id.data, c.get("userId")]);
+    await audited(c.get("userId"), "session.remove", c.get("requestId"), "DELETE FROM sessions WHERE id = $1 AND user_id = $2", [id.data, c.get("userId")], id.data);
     return c.body(null, 204);
   })
   // Everything kept about the person, in one file they can keep. Other people's details are left out.
@@ -65,16 +71,18 @@ export const account = new Hono<Env>()
     const userId = c.get("userId");
     limit(`export:${userId}`, 5, 60 * 60_000);
     const rows = async (sql: string) => (await pool.query(sql, [userId])).rows;
+    await audit(pool, userId, "account.export", c.get("requestId"));
     const out = {
       exportedAt: new Date().toISOString(),
       account: (await rows("SELECT name, email, home_currency, created_at, terms_accepted_at FROM users WHERE id = $1"))[0],
       preferences: (await rows("SELECT traveller, interests, budget, transport FROM user_preferences WHERE user_id = $1"))[0] ?? null,
-      savedPlaces: await rows("SELECT p.name, p.category, s.created_at FROM saved_places s JOIN places p ON p.id = s.place_id WHERE s.user_id = $1"),
-      reviews: await rows("SELECT p.name AS place, r.rating, r.body, r.created_at FROM reviews r JOIN places p ON p.id = r.place_id WHERE r.user_id = $1"),
+      savedPlaces: await rows("SELECT p.name, p.category, s.created_at, s.deleted_at FROM saved_places s JOIN places p ON p.id = s.place_id WHERE s.user_id = $1"),
+      reviews: await rows("SELECT p.name AS place, r.rating, r.body, r.created_at, r.deleted_at FROM reviews r JOIN places p ON p.id = r.place_id WHERE r.user_id = $1"),
       reports: await rows("SELECT review_id, reason, created_at FROM review_reports WHERE user_id = $1"),
-      trips: await rows("SELECT t.name, m.role, m.display_name, m.upi_id, m.joined_at FROM trip_members m JOIN trips t ON t.id = m.trip_id WHERE m.user_id = $1"),
+      trips: await rows("SELECT t.name, m.role, m.display_name, m.upi_id, m.joined_at, t.deleted_at FROM trip_members m JOIN trips t ON t.id = m.trip_id WHERE m.user_id = $1"),
       passkeys: await rows("SELECT name, created_at, last_used_at FROM passkeys WHERE user_id = $1"),
-      plans: await rows("SELECT t.name AS trip, p.name AS place, i.day_index + 1 AS day, i.visit_time, i.note FROM trip_items i JOIN trip_members m ON m.trip_id = i.trip_id AND m.user_id = $1 JOIN trips t ON t.id = i.trip_id JOIN places p ON p.id = i.place_id"),
+      activity: await rows("SELECT action, at FROM audit_log WHERE user_id = $1 ORDER BY at DESC"),
+      plans: await rows("SELECT t.name AS trip, p.name AS place, i.day_index + 1 AS day, i.visit_time, i.note, i.deleted_at FROM trip_items i JOIN trip_members m ON m.trip_id = i.trip_id AND m.user_id = $1 JOIN trips t ON t.id = i.trip_id JOIN places p ON p.id = i.place_id"),
       expensesPaid: await rows("SELECT t.name AS trip, e.title, e.base_amount_minor, e.created_at FROM expenses e JOIN trip_members m ON m.id = e.paid_by JOIN trips t ON t.id = e.trip_id WHERE m.user_id = $1"),
       expenseShares: await rows("SELECT t.name AS trip, e.title, s.base_share_minor FROM expense_splits s JOIN trip_members m ON m.id = s.member_id JOIN expenses e ON e.id = s.expense_id JOIN trips t ON t.id = e.trip_id WHERE m.user_id = $1"),
     };
@@ -95,7 +103,7 @@ export const account = new Hono<Env>()
         `WITH heir AS (
            SELECT DISTINCT ON (t.id) t.id AS trip_id, m.id AS member_id, m.user_id
              FROM trips t JOIN trip_members m ON m.trip_id = t.id AND m.user_id IS NOT NULL AND m.user_id <> $1
-            WHERE t.owner_id = $1 ORDER BY t.id, m.joined_at, m.id
+            WHERE t.owner_id = $1 AND t.deleted_at IS NULL ORDER BY t.id, m.joined_at, m.id
          ), promoted AS (
            UPDATE trip_members m SET role = 'owner' FROM heir WHERE m.id = heir.member_id
          )
@@ -105,6 +113,7 @@ export const account = new Hono<Env>()
       await db.query("DELETE FROM trips WHERE owner_id = $1", [userId]);
       await db.query("UPDATE trip_members SET display_name = 'Former member', upi_id = NULL, role = 'member' WHERE user_id = $1", [userId]);
       await db.query("DELETE FROM users WHERE id = $1", [userId]);
+      await audit(db, userId, "account.delete", c.get("requestId")); // the log outlives the account
     });
     deleteCookie(c, COOKIE, { path: "/", secure: true });
     return c.body(null, 204);

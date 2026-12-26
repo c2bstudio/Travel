@@ -1,8 +1,9 @@
 // Settling up [22]. Money moves in a UPI app; here it is only asked for and recorded.
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import * as Crypto from "expo-crypto";
-import { Alert, Linking, Share, Text, View } from "react-native";
-import { paymentSeed, upiLink, uuidFrom } from "@trailmate/shared";
+import { Linking, Share, Text, View } from "react-native";
+import { ask } from "./Dialog";
+import { paymentSeed, tally, upiLink, uuidFrom } from "@trailmate/shared";
 import { api } from "./api";
 import type { AppRoutes } from "./places";
 import { money, nameOf, useTrip, type TripView } from "./trip-data";
@@ -16,7 +17,7 @@ export function Settle({ navigation, route }: NativeStackScreenProps<AppRoutes, 
   const trip = data?.trip;
 
   const markPaid = (t: TripView["transfers"][number], words: string) =>
-    Alert.alert("Record as paid?", `${words}. Do this only once the money has arrived.`, [
+    ask("Record as paid?", `${words}. Do this only once the money has arrived.`, [
       { text: "Not yet", style: "cancel" },
       { text: "Paid", onPress: () => void run(async () => {
         // the id comes from what is on screen, so a retry, a reopened screen or a second phone records it once
@@ -54,6 +55,16 @@ export function Settle({ navigation, route }: NativeStackScreenProps<AppRoutes, 
             );
           })}
           <Text style={s.muted}>Money moves in your UPI app. Trailmate only records it.</Text>
+          {/* the lists hold the newest 100 of each: past that the sums would not match the balances */}
+          {trip.expenses.length < 100 && trip.payments.length < 100 ? <Text accessibilityRole="header" style={s.heading}>How this adds up</Text> : null}
+          {trip.expenses.length < 100 && trip.payments.length < 100 && tally(trip.members.map((m) => m.id), trip.expenses, trip.payments).map((r) => (
+            <View key={r.id} style={s.section}>
+              <Text style={s.heading}>{nameOf(trip, r.id)}</Text>
+              <Text style={s.muted}>{`Paid for bills ${money(r.paid)}, own share ${money(r.share)}${r.sent ? `, paid back ${money(r.sent)}` : ""}${r.received ? `, got back ${money(r.received)}` : ""}`}</Text>
+              <Text style={s.text}>{r.net > 0 ? `Gets ${money(r.net)}` : r.net < 0 ? `Owes ${money(-r.net)}` : "All even"}</Text>
+            </View>
+          ))}
+          <Text style={s.muted}>Payments are combined, so there are as few as possible. You may pay someone for a bill another person covered.</Text>
         </>
       ) : null}
     </Page>

@@ -7,7 +7,6 @@ import { useCallback, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { addDays, dateRange, dayName } from "@trailmate/shared";
 import { api, flush, readSealed } from "./api";
-import { unlock } from "./lock";
 import type { AppRoutes } from "./places";
 import { money } from "./trip-data";
 import { Page } from "./TripGate";
@@ -32,7 +31,6 @@ export function TripList({ myName, onOpen }: { myName: string; onOpen: (id: stri
     const mine = ++latest.current;
     setNote("");
     try {
-      await unlock();
       const refused = await flush();
       const got = await readSealed<{ trips: Summary[] }>("/trips/view");
       if (mine !== latest.current) return;
@@ -76,6 +74,31 @@ const today = () => {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 };
 
+/** A start day and a number of days, for a new trip and for one already made. */
+export function DatePicker({ from, length, onFrom, onLength, unsure }: { from?: string; length: number; onFrom: (date?: string) => void; onLength: (days: number) => void; unsure?: boolean }) {
+  const [first] = useState(today);
+  const row = { gap: 8 };
+  return (
+    <>
+      <Text style={s.muted}>Starts</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={row}>
+        {unsure ? <Button title="Not sure" small selected={!from} onPress={() => onFrom(undefined)} /> : null}
+        {Array.from({ length: 90 }, (_, i) => addDays(first, i)).map((date) => (
+          <Button key={date} title={dayName(date)} label={dateRange(date, date)} small selected={from === date} onPress={() => onFrom(date)} />
+        ))}
+      </ScrollView>
+      {from ? (
+        <>
+          <Text style={s.muted}>{`${length} ${length === 1 ? "day" : "days"}, ${dateRange(from, addDays(from, length - 1))}`}</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={row}>
+            {Array.from({ length: 14 }, (_, i) => i + 1).map((n) => <Button key={n} title={String(n)} label={`${n} days`} small selected={length === n} onPress={() => onLength(n)} />)}
+          </ScrollView>
+        </>
+      ) : null}
+    </>
+  );
+}
+
 export function NewTrip({ navigation, route }: NativeStackScreenProps<AppRoutes, "NewTrip">) {
   const myName = route.params?.name ?? "";
   const [join, setJoin] = useState(false);
@@ -83,7 +106,6 @@ export function NewTrip({ navigation, route }: NativeStackScreenProps<AppRoutes,
   const [code, setCode] = useState("");
   const [from, setFrom] = useState<string>();
   const [length, setLength] = useState(3);
-  const [first] = useState(today);
   const id = useRef(Crypto.randomUUID());
   const { busy, message, run } = useAction();
   const opened = (tripId: string) => navigation.replace("Trip", { id: tripId });
@@ -106,21 +128,7 @@ export function NewTrip({ navigation, route }: NativeStackScreenProps<AppRoutes,
         <>
           <Image source={photoOf(id.current)} style={t.hero} contentFit="cover" accessible={false} />
           <Field label="Trip name" value={name} onChangeText={setName} autoCapitalize="sentences" maxLength={120} editable={!busy} />
-          <Text style={s.muted}>Starts</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-            <Button title="Not sure" small selected={!from} onPress={() => setFrom(undefined)} />
-            {Array.from({ length: 90 }, (_, i) => addDays(first, i)).map((date) => (
-              <Button key={date} title={dayName(date)} label={dateRange(date, date)} small selected={from === date} onPress={() => setFrom(date)} />
-            ))}
-          </ScrollView>
-          {from ? (
-            <>
-              <Text style={s.muted}>{`${length} ${length === 1 ? "day" : "days"}, ${dateRange(from, addDays(from, length - 1))}`}</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-                {Array.from({ length: 14 }, (_, i) => i + 1).map((n) => <Button key={n} title={String(n)} label={`${n} days`} small selected={length === n} onPress={() => setLength(n)} />)}
-              </ScrollView>
-            </>
-          ) : null}
+          <DatePicker from={from} length={length} onFrom={setFrom} onLength={setLength} unsure />
           <Button title="Create trip" primary disabled={busy || !name.trim()} onPress={() => void run(async () => {
             const dates = from ? { startsOn: from, endsOn: addDays(from, length - 1) } : {};
             opened((await api<{ id: string }>("/trips", "POST", { name: name.trim(), displayName: myName, ...dates })).id);

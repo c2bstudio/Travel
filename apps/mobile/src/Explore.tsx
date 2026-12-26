@@ -5,10 +5,10 @@ import { Image } from "expo-image";
 import { useEffect, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { NO_FILTERS, type Filters } from "@trailmate/shared";
+import { discoverQuery, NO_FILTERS, type Filters } from "@trailmate/shared";
 import { api } from "./api";
-import { addRecent, CATEGORIES, locate, PANAJI, recents, type AppRoutes, type Centre, type Recent } from "./places";
-import { colors, font, Header, Icon, Press, Rise, s, Title } from "./ui";
+import { addRecent, CATEGORIES, km, locate, PANAJI, recents, type AppRoutes, type Centre, type Recent, type Summary } from "./places";
+import { Button, colors, font, Header, Icon, Press, Rise, s, Title } from "./ui";
 
 type Tile = { category: string; label: string; sub?: string; photo?: number; tone?: string; light?: boolean; height: number; flex: number };
 
@@ -70,6 +70,18 @@ export function Search({ navigation, route }: NativeStackScreenProps<AppRoutes, 
   const at = `lat=${centre.lat.toFixed(3)}&lng=${centre.lng.toFixed(3)}`;
 
   useEffect(() => { void recents().then(setRecent); }, []);
+
+  const [kind, setKind] = useState("attraction");
+  const [suggested, setSuggested] = useState<Summary[]>();
+  useEffect(() => {
+    let current = true;
+    setSuggested(undefined);
+    api<{ places: Summary[] }>(discoverQuery(centre, kind, NO_FILTERS, 0, 8)).then(
+      (r) => { if (current) setSuggested(r.places); },
+      () => { if (current) setSuggested([]); }, // the search box says what is wrong when it is used
+    );
+    return () => { current = false; };
+  }, [centre, kind]);
 
   useEffect(() => {
     const mine = ++latest.current;
@@ -135,6 +147,19 @@ export function Search({ navigation, route }: NativeStackScreenProps<AppRoutes, 
         {towns.map((t) => row(`${t.lat},${t.lng}`, "map-pin", t.name, t.detail, () => openTown(t)))}
         {q.trim().length < 2 && recent.length ? <Text accessibilityRole="header" style={s.heading}>Recent</Text> : null}
         {q.trim().length < 2 ? recent.map((r) => row(`${r.name}|${r.detail}`, "clock", r.name, r.detail, () => ("id" in r ? openPlace(r.id, r.name, r.detail) : openTown(r)))) : null}
+        {q.trim().length < 2 ? (
+          <>
+            <Text accessibilityRole="header" style={s.heading}>Suggested near {centre.label}</Text>
+            <View style={s.row}>
+              {["attraction", "restaurant", "stay", "viewpoint"].map((c) => <Button key={c} title={CATEGORIES[c]!.label} small selected={kind === c} onPress={() => setKind(c)} />)}
+            </View>
+            {suggested === undefined ? <Text style={s.muted}>Loading…</Text> : suggested.length === 0 ? <Text style={s.muted}>Nothing to suggest here.</Text> : null}
+            {suggested?.map((p) => {
+              const detail = [p.rating === null ? "" : `${p.rating.toFixed(1)} from ${p.reviewCount} review${p.reviewCount === 1 ? "" : "s"}`, km(p.distanceM), p.openNow ? "open now" : ""].filter(Boolean).join(", ");
+              return row(p.id, "map-pin", p.name, detail, () => openPlace(p.id, p.name, CATEGORIES[kind]!.label));
+            })}
+          </>
+        ) : null}
       </ScrollView>
     </SafeAreaView>
   );

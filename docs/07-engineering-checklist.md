@@ -99,3 +99,11 @@ The project `CLAUDE.md` restates the user's global rules (endpoint order, cookie
 - Say what format a stored file has by its name or a version field, never by guessing from its first bytes: encrypted data can start with any byte.
 - Load a native view library one way only. An `import` in one file and a `require` of the package in another load two copies, and the app crashes with "two views with the same name". Type checks do not see it: open every changed screen on a device.
 - A catch around format detection must not cover the read itself: a failed read taken as "other format" or "empty" lets the next write destroy the data.
+- A new password is typed twice. A single hidden field turns one typo into a locked account.
+- "Sign out everywhere" reads as a fault right after a password change: offer "sign out other devices" and say this one stays.
+- An app lock is asked at app launch and after time away, not only before some screens.
+- Every state a button can set has its opposite on the same screen (add and remove, set dates and change them).
+- A correct total that people cannot trace looks wrong: show what it is made of.
+- Every account or security change goes through `audited()` or `audit()` in the same transaction: action names, never values. An action on an unknown email must not add a query of its own, or timing shows which emails exist.
+- A new table gets `created_at`, `updated_at` and the `zz_touch` trigger (`npm run test:db` checks). Append-only triggers must run before it.
+- Soft delete (trips, stops, reviews, saved places): a restrictive row rule hides deleted rows from the signed-in role. A query on the service connection, a view or a SECURITY DEFINER function must filter `deleted_at IS NULL` itself.

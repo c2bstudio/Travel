@@ -84,3 +84,20 @@ export const paymentSeed = (trip: string, t: { from: string; to: string; amount:
 /** A UUID (version 4 layout) made from a hex digest. */
 export const uuidFrom = (hex: string) =>
   `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+
+/** Where each person's balance comes from: what they paid, their share, and money already passed between people. */
+export function tally(
+  members: string[],
+  expenses: { amount: number; paidBy: string; voided: boolean; shares: Record<string, number> | null }[],
+  payments: { from: string; to: string; amount: number }[],
+) {
+  return members.map((id) => {
+    const live = expenses.filter((e) => !e.voided);
+    const sum = (list: number[]) => list.reduce((a, b) => a + b, 0);
+    const paid = sum(live.filter((e) => e.paidBy === id).map((e) => e.amount));
+    const share = sum(live.map((e) => e.shares?.[id] ?? 0));
+    const sent = sum(payments.filter((p) => p.from === id).map((p) => p.amount));
+    const received = sum(payments.filter((p) => p.to === id).map((p) => p.amount));
+    return { id, paid, share, sent, received, net: paid - share + sent - received };
+  });
+}

@@ -4,7 +4,7 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { passwordProblem } from "../public/password.js";
-import { pool } from "./db";
+import { audit, audited, pool } from "./db";
 import { body, limit, perIp, Problem, type Env } from "./http";
 import { mail } from "./mail";
 
@@ -49,8 +49,9 @@ export async function startSession(c: Context<Env>, userId: string, insert: stri
   const token = randomBytes(32).toString("base64url");
   // The row lock makes a reset or removal running at the same moment either finish first (no session)
   // or wait and then delete this session.
-  const made = await pool.query(insert, [sha256(token), userId, SESSION_DAYS, proof, wantsToken(c) ? "phone" : "web"]);
-  if (!made.rowCount) throw refused;
+  const made = await audited(userId, "session.start", c.get("requestId"), insert,
+    [sha256(token), userId, SESSION_DAYS, proof, wantsToken(c) ? "phone" : "web"], insert === PASSWORD_PROOF ? "password" : "passkey");
+  if (!made) throw refused;
   if (wantsToken(c)) return { token };
   setCookie(c, COOKIE, token, { httpOnly: true, secure: true, sameSite: "Lax", path: "/", maxAge: SESSION_DAYS * 86400 });
   return {};
@@ -126,9 +127,12 @@ export const auth = new Hono<Env>()
           [id, hash],
         );
         await db.query(
-          `INSERT INTO email_tokens (user_id, id_hash, expires_at) VALUES ($1, $2, now() + interval '1 hour')
-           ON CONFLICT (user_id) DO UPDATE SET id_hash = excluded.id_hash, expires_at = excluded.expires_at`,
-          [id, sha256(token)],
+          `WITH link AS (
+             INSERT INTO email_tokens (user_id, id_hash, expires_at) VALUES ($1, $2, now() + interval '1 hour')
+             ON CONFLICT (user_id) DO UPDATE SET id_hash = excluded.id_hash, expires_at = excluded.expires_at RETURNING user_id
+           )
+           INSERT INTO audit_log (user_id, action, request_id) SELECT user_id, 'account.signup', $3 FROM link`,
+          [id, sha256(token), c.get("requestId")],
         );
       }
       await db.query("COMMIT");
@@ -155,7 +159,7 @@ export const auth = new Hono<Env>()
     if (!user || !ok) throw new Problem(401, "That code or password is incorrect");
     const used = await pool.query("DELETE FROM email_tokens WHERE user_id = $1 AND id_hash = $2", [user.id, sha256(input.token)]);
     if (!used.rowCount) throw new Problem(401, "That code or password is incorrect");
-    await pool.query("UPDATE users SET verified_at = now() WHERE id = $1", [user.id]);
+    await audited(user.id, "account.verify", c.get("requestId"), "UPDATE users SET verified_at = now() WHERE id = $1", [user.id]);
     return c.json({ name: user.name, id: user.id, ...(await startSession(c, user.id, PASSWORD_PROOF, user.password_hash, new Problem(401, "Email or password is incorrect"))) });
   })
   .post("/login", perIp("login", 10), async (c) => {
@@ -173,10 +177,13 @@ export const auth = new Hono<Env>()
     const token = randomBytes(32).toString("base64url");
     // one token per account: verification is for unverified accounts, reset is for verified ones
     const made = await pool.query(
-      `INSERT INTO email_tokens (user_id, id_hash, expires_at)
-       SELECT id, $2::bytea, now() + interval '1 hour' FROM users WHERE email = $1 AND verified_at IS NOT NULL AND deleted_at IS NULL
-       ON CONFLICT (user_id) DO UPDATE SET id_hash = excluded.id_hash, expires_at = excluded.expires_at`,
-      [input.email, sha256(token)],
+      `WITH link AS (
+         INSERT INTO email_tokens (user_id, id_hash, expires_at)
+         SELECT id, $2::bytea, now() + interval '1 hour' FROM users WHERE email = $1 AND verified_at IS NOT NULL AND deleted_at IS NULL
+         ON CONFLICT (user_id) DO UPDATE SET id_hash = excluded.id_hash, expires_at = excluded.expires_at RETURNING user_id
+       )
+       INSERT INTO audit_log (user_id, action, request_id) SELECT user_id, 'password.reset_request', $3 FROM link`,
+      [input.email, sha256(token), c.get("requestId")],
     );
     if (made.rowCount) send(c, mail.sendReset(input.email, `${origin()}/?reset=${token}`));
     return c.json({ message: "If that email has an account, we sent a link to set a new password" }, 202);
@@ -201,6 +208,7 @@ export const auth = new Hono<Env>()
       await db.query("UPDATE user_credentials SET password_hash = $2 WHERE user_id = $1", [user.id, hash]);
       await db.query("DELETE FROM sessions WHERE user_id = $1", [user.id]); // signs out every device
       await db.query("DELETE FROM passkeys WHERE user_id = $1", [user.id]); // whoever took the account may have added one
+      await audit(db, user.id, "password.reset", c.get("requestId"));
       await db.query("COMMIT");
     } catch (e) {
       await db.query("ROLLBACK").catch(() => {});
@@ -211,7 +219,7 @@ export const auth = new Hono<Env>()
     return c.json({ message: "Password changed. Sign in with the new one" });
   })
   .post("/logout", requireUser, async (c) => {
-    await pool.query("DELETE FROM sessions WHERE id_hash = $1", [sha256(sessionToken(c)!)]);
+    await audited(c.get("userId"), "session.end", c.get("requestId"), "DELETE FROM sessions WHERE id_hash = $1", [sha256(sessionToken(c)!)]);
     deleteCookie(c, COOKIE, { path: "/", secure: true });
     return c.body(null, 204);
   })

@@ -71,7 +71,7 @@ export function Field({ label, secureTextEntry, ...props }: TextInputProps & { l
     <View style={s.field}>
       <View style={{ flex: 1 }}>
         <Text style={s.label}>{label}</Text>
-        <TextInput accessibilityLabel={label} style={s.input} autoCapitalize="none" placeholderTextColor={colors.muted} secureTextEntry={secureTextEntry && hidden} {...props} />
+        <TextInput accessibilityLabel={label} style={s.input} autoCapitalize="none" autoCorrect={secureTextEntry ? false : undefined} placeholderTextColor={colors.muted} secureTextEntry={secureTextEntry && hidden} {...props} />
       </View>
       {secureTextEntry ? (
         <Pressable accessibilityRole="button" accessibilityLabel={hidden ? "Show password" : "Hide password"} onPress={() => setHidden(!hidden)} style={s.eye}>

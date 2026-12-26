@@ -1,7 +1,8 @@
 // Security [27] and deleting the account [28].
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useEffect, useState } from "react";
-import { Alert, StyleSheet, Switch, Text, View } from "react-native";
+import { StyleSheet, Switch, Text, View } from "react-native";
+import { ask } from "./Dialog";
 import { passwordStrength } from "../../api/public/password.js";
 import { api } from "./api";
 import { canLock, lockOn, setLock } from "./lock";
@@ -13,12 +14,13 @@ type Device = { id: string; client: "web" | "phone"; lastSeenAt: string; current
 /** Ends the session on this phone and clears what it kept. */
 type Gone = { onGone: () => Promise<void> };
 
-export function Security({ navigation, onGone }: NativeStackScreenProps<AppRoutes, "Security"> & Gone) {
+export function Security({ navigation }: NativeStackScreenProps<AppRoutes, "Security">) {
   const { data, error, reload } = useLoad<{ sessions: Device[] }>("/account/sessions");
   const [locked, setLocked] = useState(false);
   const [changing, setChanging] = useState(false);
   const [current, setCurrent] = useState("");
   const [password, setPassword] = useState("");
+  const [again, setAgain] = useState("");
   const { busy, message, setMessage, run } = useAction();
   const strength = passwordStrength(password, "", "");
 
@@ -32,17 +34,18 @@ export function Security({ navigation, onGone }: NativeStackScreenProps<AppRoute
     await api("/account/password", "POST", { current, password });
     setCurrent("");
     setPassword("");
+    setAgain("");
     setChanging(false);
-    setMessage("Password changed. Your other devices are signed out.");
+    setMessage("Password changed. This phone stays signed in; your other devices are signed out.");
     reload();
   });
-  const remove = (d: Device) => Alert.alert("Sign that device out?", "It will need the password again.", [
+  const remove = (d: Device) => ask("Sign that device out?", "It will need the password again.", [
     { text: "Keep", style: "cancel" },
     { text: "Sign it out", style: "destructive", onPress: () => void run(async () => { await api(`/account/sessions/${d.id}`, "DELETE"); reload(); }) },
   ]);
-  const everywhere = () => Alert.alert("Sign out everywhere?", "Every device, this one too. Bills not sent yet are lost.", [
+  const others = () => ask("Sign out other devices?", "This phone stays signed in. Every other device will need the password.", [
     { text: "Cancel", style: "cancel" },
-    { text: "Sign out", style: "destructive", onPress: () => void run(async () => { await api("/account/sign-out-everywhere", "POST", {}); await onGone(); }) },
+    { text: "Sign out", style: "destructive", onPress: () => void run(async () => { await api("/account/sign-out-others", "POST", {}); setMessage("Other devices are signed out."); reload(); }) },
   ]);
 
   return (
@@ -51,7 +54,7 @@ export function Security({ navigation, onGone }: NativeStackScreenProps<AppRoute
         <Text style={[s.heading, { flex: 1, fontSize: 17 }]}>Lock with fingerprint</Text>
         <Switch accessibilityLabel="Lock with fingerprint" value={locked} disabled={busy || (!locked && !canLock())} onValueChange={toggle} trackColor={{ true: colors.violet }} />
       </View>
-      <Text style={s.muted}>{locked || canLock() ? "Asked before balances and payments." : "Add a fingerprint in the phone's settings to use this."}</Text>
+      <Text style={s.muted}>{locked || canLock() ? "Asked when you open the app." : "Add a fingerprint in the phone's settings to use this."}</Text>
       {message ? <Text accessibilityLiveRegion="polite" style={s.message}>{message}</Text> : null}
       <Row icon="key-round" tone={colors.mint} title="Change password" onPress={() => setChanging((open) => !open)} />
       {changing ? (
@@ -59,7 +62,9 @@ export function Security({ navigation, onGone }: NativeStackScreenProps<AppRoute
           <Field label="Current password" value={current} onChangeText={setCurrent} secureTextEntry maxLength={200} editable={!busy} />
           <Field label="New password, 8 or more characters" value={password} onChangeText={setPassword} secureTextEntry autoComplete="new-password" maxLength={200} editable={!busy} />
           {strength ? <Text accessibilityLiveRegion="polite" style={s.muted}>Password strength: {strength}</Text> : null}
-          <Button title="Save new password" primary disabled={busy || !current || password.length < 8} onPress={change} />
+          <Field label="Type the new password again" value={again} onChangeText={setAgain} secureTextEntry autoComplete="new-password" maxLength={200} editable={!busy} />
+          {again && again !== password ? <Text accessibilityLiveRegion="polite" style={s.message}>The two new passwords are not the same</Text> : null}
+          <Button title="Save new password" primary disabled={busy || !current || password.length < 8 || again !== password} onPress={change} />
         </>
       ) : null}
       <Text accessibilityRole="header" style={s.heading}>Signed-in devices</Text>
@@ -71,7 +76,7 @@ export function Security({ navigation, onGone }: NativeStackScreenProps<AppRoute
           sub={d.current ? "Active now" : `Last used ${new Date(d.lastSeenAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}`}
           action={d.current ? undefined : "Remove"} onPress={d.current ? undefined : () => remove(d)} />
       ))}
-      <Button title="Sign out everywhere" disabled={busy} onPress={everywhere} />
+      <Button title="Sign out other devices" disabled={busy} onPress={others} />
       <Button title="Delete account" link onPress={() => navigation.navigate("DeleteAccount")} />
     </Page>
   );

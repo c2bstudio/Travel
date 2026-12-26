@@ -2,7 +2,8 @@
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { Image } from "expo-image";
 import { useState } from "react";
-import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { ask } from "./Dialog";
 import { addDays, dayCount, dayName, dayRoute } from "@trailmate/shared";
 import { api } from "./api";
 import { remember } from "./outbox";
@@ -39,7 +40,7 @@ export function Plan({ navigation, route }: NativeStackScreenProps<AppRoutes, "P
     setTime(value ?? ""); // show it as stored, so "Save time" goes off
     await reload();
   });
-  const remove = (stop: Stop) => Alert.alert(`Remove ${stop.name}?`, "It leaves the plan. The place itself stays.", [
+  const remove = (stop: Stop) => ask(`Remove ${stop.name}?`, "It leaves the plan. The place itself stays.", [
     { text: "Keep", style: "cancel" },
     { text: "Remove", style: "destructive", onPress: () => void run(async () => { await api(`/trips/${id}/items/${stop.id}`, "DELETE"); await reload(); }) },
   ]);

@@ -3,7 +3,7 @@ import { NavigationContainer } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
-import { Alert } from "react-native";
+import { ask, Dialogs } from "./src/Dialog";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { api, ApiError, cached, clearSession, hasSession } from "./src/api";
 import { CheckEmail, Forgot, SignIn, SignUp, Splash, Welcome, type AuthRoutes, type SignedIn } from "./src/Auth";
@@ -11,6 +11,7 @@ import { Search } from "./src/Explore";
 import { AddBill } from "./src/Bill";
 import { Emergency } from "./src/Emergency";
 import { Home } from "./src/Home";
+import { Gate } from "./src/Gate";
 import { dropLock } from "./src/lock";
 import { Credits, SavedPlaces } from "./src/Me";
 import { DeleteAccount, Security } from "./src/Security";
@@ -72,7 +73,7 @@ export default function App() {
   const signOut = async () => {
     const unsent = (await waiting()).length;
     if (unsent) {
-      const go = await new Promise<boolean>((done) => Alert.alert("Bills not sent yet", `${unsent} will be lost if you sign out now.`, [
+      const go = await new Promise<boolean>((done) => ask("Bills not sent yet", `${unsent} will be lost if you sign out now.`, [
         { text: "Stay signed in", style: "cancel", onPress: () => done(false) },
         { text: "Sign out", style: "destructive", onPress: () => done(true) },
       ], { onDismiss: () => done(false) }));
@@ -112,13 +113,14 @@ export default function App() {
       ) : me.ask ? (
         <Onboarding onDone={() => { void remember(SKIPPED, true).catch(() => {}); setMe({ ...me, ask: false }); }} />
       ) : (
+        <Gate onSignOut={() => void signOut()}>
         <NavigationContainer>
           <Signed.Navigator screenOptions={{ headerShown: false, animation: reduced ? "none" : "slide_from_right" }}>
             <Signed.Screen name="Tabs">{() => <Home name={me.name} onSignOut={signOut} />}</Signed.Screen>
             <Signed.Screen name="Emergency" component={Emergency} />
             <Signed.Screen name="Saved" component={SavedPlaces} />
             <Signed.Screen name="Preferences">{({ navigation }) => <Onboarding onDone={() => navigation.goBack()} />}</Signed.Screen>
-            <Signed.Screen name="Security">{(props) => <Security {...props} onGone={leave} />}</Signed.Screen>
+            <Signed.Screen name="Security" component={Security} />
             <Signed.Screen name="DeleteAccount">{(props) => <DeleteAccount {...props} onGone={leave} />}</Signed.Screen>
             <Signed.Screen name="Credits" component={Credits} />
             <Signed.Screen name="NewTrip" component={NewTrip} />
@@ -135,7 +137,9 @@ export default function App() {
             <Signed.Screen name="WriteReview" component={WriteReview} options={{ animation: reduced ? "none" : "slide_from_bottom" }} />
           </Signed.Navigator>
         </NavigationContainer>
+        </Gate>
       )}
+      <Dialogs />
     </SafeAreaProvider>
   );
 }

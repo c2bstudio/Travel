@@ -4,7 +4,8 @@ import { Camera, Map, Marker, OfflineManager, type MapRef } from "@maplibre/mapl
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Linking, ScrollView, Text, View } from "react-native";
+import { Linking, ScrollView, Text, View } from "react-native";
+import { ask } from "./Dialog";
 import { api, flush, readSealed } from "./api";
 import { metres, type Saved } from "./Emergency";
 import { dropPlaces, keepPlaces, savedPlaces, waiting } from "./outbox";
@@ -83,7 +84,7 @@ export function OfflineMap({ tripId }: { tripId?: string }) {
   });
 
   const remove = (area: Area) =>
-    Alert.alert("Remove this area?", area.name, [
+    ask("Remove this area?", area.name, [
       { text: "Keep", style: "cancel" },
       { text: "Remove", style: "destructive", onPress: () => run(async () => {
         await OfflineManager.deletePack(area.id);

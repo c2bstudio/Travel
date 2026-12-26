@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Linking } from "react-native";
 import type { Filters } from "@trailmate/shared";
 import { api } from "./api";
+import { ask } from "./Dialog";
 import type { IconName } from "./icons";
 import { recall, remember } from "./outbox";
 
@@ -17,7 +18,8 @@ export type Detail = {
   phone: string | null; website: string | null; address: string | null; description: string | null; details: [string, string][];
   rating: number | null; reviewCount: number; stars: number[]; reviews: Review[];
 };
-export type Mine = { saved: boolean; review: { id: string; rating: number; body: string } | null };
+export type InTrip = { id: string; name: string; items: string[] };
+export type Mine = { saved: boolean; review: { id: string; rating: number; body: string } | null; trips: InTrip[] };
 export type Google =
   | { status: "off" | "none" | "limit" | "unavailable" }
   | { status: "ok"; name: string | null; rating: number | null; ratingCount: number; openNow: boolean | null; hours: string[]; url: string | null;
@@ -61,10 +63,26 @@ export const km = (metres: number) => (metres < 1000 ? `${metres} m` : `${(metre
 /** Used until the phone says where it is, and when it may not. */
 export const PANAJI: Centre = { lat: 15.4909, lng: 73.8278, label: "Panaji" };
 
+let declined = false; // "Not now" holds until the app is next started
+let asking: Promise<boolean> | undefined; // two screens asking at once share one box
+
+/** Says why in the app's own words before the phone's permission box, which only the phone can draw. */
+async function allowed() {
+  const now = await Location.getForegroundPermissionsAsync();
+  if (now.granted) return true;
+  if (declined || !now.canAskAgain) return false;
+  const yes = await new Promise<boolean>((done) => ask("Show places near you?", "Trailmate uses your location to sort places by distance. It is rounded to about 100 metres before it is sent.", [
+    { text: "Continue", onPress: () => done(true) },
+    { text: "Not now", style: "cancel", onPress: () => done(false) },
+  ]));
+  declined = !yes;
+  return yes && (await Location.requestForegroundPermissionsAsync()).granted;
+}
+
 /** null when the person has said no, location is off, or no fix arrives in time. */
 export async function locate(): Promise<Centre | null> {
   try {
-    if (!(await Location.requestForegroundPermissionsAsync()).granted) return null;
+    if (!(await (asking ??= allowed().finally(() => (asking = undefined))))) return null;
     const found = (await Location.getLastKnownPositionAsync({ maxAge: 5 * 60_000 }))
       ?? (await Promise.race([
         Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced, mayShowUserSettingsDialog: false }),

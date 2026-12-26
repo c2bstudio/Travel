@@ -1,6 +1,10 @@
 // One trip [19]: where you stand, the bills, and the ways on to plan, people and settling up.
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { Alert, StyleSheet, Text, View } from "react-native";
+import { useState } from "react";
+import { StyleSheet, Text, View } from "react-native";
+import { addDays, dateRange } from "@trailmate/shared";
+import { ask } from "./Dialog";
+import { DatePicker } from "./Trips";
 import { api } from "./api";
 import type { AppRoutes } from "./places";
 import { money, nameOf, useTrip, type Expense } from "./trip-data";
@@ -15,13 +19,30 @@ export function Trip({ navigation, route }: NativeStackScreenProps<AppRoutes, "T
   const { busy, message, run } = useAction();
   const trip = data?.trip;
   const mine = trip ? trip.balances[trip.me] ?? 0 : 0;
+  const owner = trip?.members.find((m) => m.id === trip.me)?.role === "owner";
+  const dates = trip ? dateRange(trip.trip.startsOn, trip.trip.endsOn) : "";
+  const [picking, setPicking] = useState(false);
+  const [from, setFrom] = useState<string>();
+  const [length, setLength] = useState(3);
+
+  const pickDates = () => {
+    const { startsOn, endsOn } = trip!.trip;
+    setFrom(startsOn ?? undefined);
+    if (startsOn && endsOn) setLength((Date.parse(endsOn) - Date.parse(startsOn)) / 86_400_000 + 1);
+    setPicking(!picking);
+  };
+  const saveDates = () => void run(async () => {
+    await api(`/trips/${id}`, "PATCH", { startsOn: from, endsOn: addDays(from!, length - 1) });
+    setPicking(false);
+    await reload();
+  });
 
   const open = (x: Expense) => {
     if (!trip) return;
     const shares = Object.entries(x.shares ?? {}).map(([member, share]) => `${nameOf(trip, member)}: ${money(share)}`).join("\n");
-    Alert.alert(x.title, `${money(x.amount)}, paid by ${nameOf(trip, x.paidBy)}${x.voided ? " (voided)" : ""}\n\n${shares}`, x.voided ? [{ text: "Close" }] : [
+    ask(x.title, `${money(x.amount)}, paid by ${nameOf(trip, x.paidBy)}${x.voided ? " (voided)" : ""}\n\n${shares}`, x.voided ? [{ text: "Close" }] : [
       { text: "Close", style: "cancel" },
-      { text: "Void this bill", style: "destructive", onPress: () => Alert.alert("Void this bill?", `"${x.title}" stays in the list, crossed out.`, [
+      { text: "Void this bill", style: "destructive", onPress: () => ask("Void this bill?", `"${x.title}" stays in the list, crossed out.`, [
         { text: "Keep", style: "cancel" },
         { text: "Void", style: "destructive", onPress: () => void run(async () => { await api(`/trips/${id}/expenses/${x.id}/void`, "POST", {}); await reload(); }) },
       ]) },
@@ -41,6 +62,14 @@ export function Trip({ navigation, route }: NativeStackScreenProps<AppRoutes, "T
             <Text style={t.heroAmount} adjustsFontSizeToFit numberOfLines={1}>{mine === 0 ? "All even" : money(Math.abs(mine))}</Text>
             <Button title="Settle up" small onPress={() => navigation.navigate("Settle", { id })} />
           </View>
+          {dates ? <Text style={s.muted}>{dates}</Text> : null}
+          {owner && !data.offline ? <Button title={dates ? "Change dates" : "Add dates"} icon="calendar-days" small onPress={pickDates} /> : null}
+          {picking ? (
+            <View style={s.section}>
+              <DatePicker from={from} length={length} onFrom={setFrom} onLength={setLength} />
+              <Button title="Save dates" primary disabled={busy || !from} onPress={saveDates} />
+            </View>
+          ) : null}
           <Button title="Add a bill" icon="plus" primary onPress={() => navigation.navigate("AddBill", { id })} />
           <View style={{ flexDirection: "row", gap: 8 }}>
             <View style={{ flex: 1 }}><Button title="Day plan" icon="calendar-days" small onPress={() => navigation.navigate("Plan", { id })} /></View>

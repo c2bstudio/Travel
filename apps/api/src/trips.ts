@@ -29,6 +29,11 @@ const NewTrip = z.strictObject({ name: z.string().trim().min(1).max(120), displa
   .refine((t) => (t.startsOn === undefined) === (t.endsOn === undefined), "Give both dates or neither")
   .refine((t) => !t.startsOn || !t.endsOn || (t.endsOn >= t.startsOn && Date.parse(t.endsOn) - Date.parse(t.startsOn) < 60 * 86_400_000), "A trip can be at most 60 days");
 
+const TripChange = z.strictObject({ name: z.string().trim().min(1).max(120).optional(), startsOn: day.optional(), endsOn: day.optional() })
+  .refine((t) => t.name !== undefined || t.startsOn !== undefined, "Nothing to change")
+  .refine((t) => (t.startsOn === undefined) === (t.endsOn === undefined), "Give both dates or neither")
+  .refine((t) => !t.startsOn || !t.endsOn || (t.endsOn >= t.startsOn && Date.parse(t.endsOn) - Date.parse(t.startsOn) < 60 * 86_400_000), "A trip can be at most 60 days");
+
 const param = (value: string) => {
   const parsed = id.safeParse(value);
   if (!parsed.success) throw notFound();
@@ -187,10 +192,11 @@ export const trips = new Hono<Env>()
   .patch("/trips/:id", async (c) => {
     const tripId = param(c.req.param("id"));
     const userId = c.get("userId");
-    const input = await body(c, z.strictObject({ name: z.string().trim().min(1).max(120) }));
+    const input = await body(c, TripChange);
     await asUser(userId, async (db) => {
       await owner(db, tripId, userId);
-      await db.query("UPDATE trips SET name = $2 WHERE id = $1", [tripId, input.name]);
+      await db.query("UPDATE trips SET name = COALESCE($2, name), starts_on = COALESCE($3::date, starts_on), ends_on = COALESCE($4::date, ends_on) WHERE id = $1",
+        [tripId, input.name ?? null, input.startsOn ?? null, input.endsOn ?? null]);
     });
     return c.body(null, 204);
   })
@@ -199,8 +205,9 @@ export const trips = new Hono<Env>()
     const userId = c.get("userId");
     await asUser(userId, async (db) => {
       await owner(db, tripId, userId);
-      await db.query("DELETE FROM trips WHERE id = $1", [tripId]);
     });
+    // service connection: row-level security refuses a write that leaves the row unreadable
+    await pool.query("UPDATE trips SET deleted_at = now(), invite_hash = NULL, invite_expires = NULL WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL", [tripId, userId]);
     return c.body(null, 204);
   })
   // The owner removes someone, or a member leaves. Anyone named in a bill stays, or balances would break.
@@ -268,11 +275,10 @@ export const trips = new Hono<Env>()
     const tripId = param(c.req.param("id"));
     const itemId = param(c.req.param("itemId"));
     const userId = c.get("userId");
-    await asUser(userId, async (db) => {
-      await membership(db, tripId, userId);
-      const done = await db.query("DELETE FROM trip_items WHERE id = $1 AND trip_id = $2", [itemId, tripId]);
-      if (!done.rowCount) throw notFound();
-    });
+    await asUser(userId, (db) => membership(db, tripId, userId));
+    const done = await pool.query(`UPDATE trip_items SET deleted_at = now() WHERE id = $1 AND trip_id = $2 AND deleted_at IS NULL
+      AND EXISTS (SELECT 1 FROM trip_members m JOIN trips t ON t.id = m.trip_id WHERE m.trip_id = $2 AND m.user_id = $3 AND t.deleted_at IS NULL)`, [itemId, tripId, userId]);
+    if (!done.rowCount) throw notFound();
     return c.body(null, 204);
   })
   .post("/trips/:id/expenses", async (c) => {

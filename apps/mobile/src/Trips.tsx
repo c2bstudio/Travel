@@ -74,16 +74,22 @@ const today = () => {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 };
 
-/** A start day and a number of days, for a new trip and for one already made. */
+/** A start day and a number of days, for a new trip and for one already made (that one may start in the past). */
 export function DatePicker({ from, length, onFrom, onLength, unsure }: { from?: string; length: number; onFrom: (date?: string) => void; onLength: (days: number) => void; unsure?: boolean }) {
   const [first] = useState(today);
+  const [back, setBack] = useState(0); // days asked for before the list's first
+  // a saved start before today is part of the list from the start
+  const [saved] = useState(from && from < first ? from : first);
+  const start = addDays(saved, -back);
+  const count = 90 + (Date.parse(first) - Date.parse(start)) / 86_400_000;
   const row = { gap: 8 };
   return (
     <>
       <Text style={s.muted}>Starts</Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={row}>
         {unsure ? <Button title="Not sure" small selected={!from} onPress={() => onFrom(undefined)} /> : null}
-        {Array.from({ length: 90 }, (_, i) => addDays(first, i)).map((date) => (
+        {unsure ? null : <Button title="Earlier" label="Show earlier dates" small onPress={() => setBack((n) => n + 14)} />}
+        {Array.from({ length: count }, (_, i) => addDays(start, i)).map((date) => (
           <Button key={date} title={dayName(date)} label={dateRange(date, date)} small selected={from === date} onPress={() => onFrom(date)} />
         ))}
       </ScrollView>

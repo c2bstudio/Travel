@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { z } from "zod";
-import { CURRENCIES, directSettlements, proportion, splitExpense, SplitError, toBase, type SplitInput } from "@trailmate/shared";
+import { CURRENCIES, directSettlements, MoneyError, proportion, splitExpense, SplitError, toBase, type SplitInput } from "@trailmate/shared";
 import { requireUser, sha256 } from "./auth";
 import { asUser, pool, type Db } from "./db";
 import { body, limit, notFound, Problem, type Env } from "./http";
@@ -306,7 +306,13 @@ export const trips = new Hono<Env>()
       if (e instanceof SplitError) throw new Problem(400, e.message);
       throw e;
     }
-    const base = toBase(input.amount, rate);
+    let base: number;
+    try {
+      base = toBase(input.amount, rate);
+    } catch (e) {
+      if (e instanceof MoneyError) throw new Problem(400, "That amount is out of range in rupees");
+      throw e;
+    }
     if (base <= 0 || base > 1_000_000_000_00) throw new Problem(400, "That amount is out of range in rupees");
     const baseShares = proportion(base, shares);
     const repeated = await asUser(userId, async (db) => {

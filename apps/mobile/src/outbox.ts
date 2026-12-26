@@ -6,13 +6,13 @@ import { File, Paths } from "expo-file-system";
 import * as SecureStore from "expo-secure-store";
 
 export type Queued = { path: string; data: unknown; label: string };
-type Store = { user: string; copies: Record<string, unknown>; queue: Queued[] };
+type Store = { user: string; copies: Record<string, unknown>; queue: Queued[]; refused: string[] };
 
 const file = () => new File(Paths.document, "offline.bin");
 const draft = () => new File(Paths.document, "offline.bin.tmp");
 // an earlier build kept it unencrypted under these names; removed after the first encrypted write
 const plain = () => [new File(Paths.document, "offline.json"), new File(Paths.document, "offline.tmp")];
-const empty = (): Store => ({ user: "", copies: {}, queue: [] });
+const empty = (): Store => ({ user: "", copies: {}, queue: [], refused: [] });
 let chain: Promise<unknown> = Promise.resolve(); // one read-modify-write at a time
 
 const KEY = "offline-key";
@@ -69,21 +69,42 @@ function change<T>(edit: (store: Store) => T): Promise<T> {
   return next;
 }
 
-export const remember = (path: string, value: unknown) => change((s) => void (s.copies[path] = value));
+// Goes up when the store changes hands. A request that began before then writes nothing into it.
+let generation = 0;
+export const holder = () => generation;
+
+export const remember = (path: string, value: unknown, at = generation) => change((s) => void (at === generation && (s.copies[path] = value)));
 export const recall = async <T,>(path: string) => (await read()).copies[path] as T | undefined;
 export const waiting = async () => (await read()).queue;
-export const enqueue = (item: Queued) => change((s) => void s.queue.push(item));
-export const sent = (item: Queued) => change((s) => void (s.queue = s.queue.filter((q) => JSON.stringify(q) !== JSON.stringify(item))));
+export const enqueue = (item: Queued, at = generation) => change((s) => {
+  if (at !== generation) throw new Error("You signed out, so this was not saved");
+  s.queue.push(item);
+});
+export const sent = (item: Queued, at = generation) => change((s) => void (at === generation && (s.queue = s.queue.filter((q) => JSON.stringify(q) !== JSON.stringify(item)))));
 
 /** Another person signing in on this phone must see nothing of the last one. */
 export const claim = (user: string) => change((s) => {
-  if (s.user !== user) Object.assign(s, empty(), { user });
+  if (s.user === user) return;
+  generation++;
+  Object.assign(s, empty(), { user });
 });
+
+/** A bill the server refused stays listed until a screen has shown it. */
+export const refuse = (item: Queued, at = generation) => change((s) => {
+  if (at !== generation) return; // the answer is for someone who has left
+  s.queue = s.queue.filter((q) => JSON.stringify(q) !== JSON.stringify(item));
+  s.refused.push(item.label);
+});
+export const refusals = async () => (await read()).refused;
+export const seenRefusals = () => change((s) => void (s.refused = []));
 // Saved places are public map data and belong to the saved map areas, so signing out leaves them.
 const placesFile = () => new File(Paths.document, "places.json");
 export async function savedPlaces<T>(): Promise<T[]> {
   try {
     if (placesFile().exists) return JSON.parse(await placesFile().text()) as T[];
+    // the app stopped in the middle of moving a finished list into place
+    const moved = new File(Paths.document, "places.tmp");
+    if (moved.exists) return JSON.parse(await moved.text()) as T[];
     return ((await recall<T[]>("saved-places")) ?? []); // where an earlier build kept them
   } catch {
     return []; // a damaged copy is downloaded again with the next saved area
@@ -96,11 +117,12 @@ export async function keepPlaces(places: unknown[]) {
   await next.move(placesFile(), { overwrite: true });
 }
 export const dropPlaces = () => {
-  if (placesFile().exists) placesFile().delete();
+  for (const f of [placesFile(), new File(Paths.document, "places.tmp")]) if (f.exists) f.delete();
 };
 
 /** Deletes rather than rewrites, so it also clears a file that can no longer be read. */
 export async function forget() {
+  generation++;
   await chain;
   for (const f of [file(), draft(), ...plain()]) if (f.exists) f.delete();
 }

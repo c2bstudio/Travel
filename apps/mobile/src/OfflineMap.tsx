@@ -8,7 +8,7 @@ import { Linking, ScrollView, Text, View } from "react-native";
 import { ask } from "./Dialog";
 import { api, flush, readSealed } from "./api";
 import { metres, type Saved } from "./Emergency";
-import { dropPlaces, keepPlaces, savedPlaces, waiting } from "./outbox";
+import { dropPlaces, keepPlaces, savedPlaces, waiting, seenRefusals } from "./outbox";
 import type { AppRoutes } from "./places";
 import { Button, colors, Field, Row, s, useAction } from "./ui";
 
@@ -42,6 +42,16 @@ export function OfflineMap({ tripId }: { tripId?: string }) {
       return { id: p.id, name: String(p.metadata.name ?? "Saved area"), percentage: status.percentage, bytes: status.completedResourceSize };
     })));
   }, []);
+
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+
+  // a download started before this screen opened reports to nobody here, so ask while one is unfinished
+  useEffect(() => {
+    if (!areas.some((a) => a.percentage < 100)) return;
+    const next = setTimeout(() => void list().catch(() => setAreas((same) => [...same])), 2000); // a failed look is tried again
+    return () => clearTimeout(next);
+  }, [areas, list]);
 
   useEffect(() => {
     run(async () => {
@@ -101,6 +111,7 @@ export function OfflineMap({ tripId }: { tripId?: string }) {
     const left = (await waiting()).length;
     setUnsent(left);
     setMessage(refused || (left ? "Still no connection. They are kept on this phone." : "Sent."));
+    if (refused && alive.current) await seenRefusals();
   });
   const resume = (area: Area) => run(async () => { await (await OfflineManager.getPack(area.id)).resume(); await list(); });
   const look = async () => {

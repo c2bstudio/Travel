@@ -24,7 +24,7 @@ import { FilterScreen, List } from "./src/List";
 import { Place, Reviews, WriteReview } from "./src/Place";
 import type { AppRoutes } from "./src/places";
 import { Onboarding } from "./src/Onboarding";
-import { claim, forget, recall, remember, waiting } from "./src/outbox";
+import { forget, recall, remember, waiting } from "./src/outbox";
 import { useReducedMotion } from "./src/ui";
 
 const Stack = createNativeStackNavigator<AuthRoutes>();
@@ -63,9 +63,8 @@ export default function App() {
   }
   useEffect(() => { void restore(); }, []);
 
-  const signedIn: SignedIn = (name, userId) => void claim(userId)
-    // kept now, so the app also opens offline if it is closed before it has ever asked again
-    .then(() => remember("/auth/me", { name }))
+  // kept now, so the app also opens offline if it is closed before it has ever asked again
+  const signedIn: SignedIn = (name) => void remember("/auth/me", { name })
     .catch(() => {}) // no room for a copy is no reason to block signing in
     .then(needsOnboarding)
     .then((ask) => setMe({ name, ask }));

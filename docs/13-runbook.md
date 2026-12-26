@@ -26,6 +26,8 @@ A rehearsal against the hosted database is still to do.
 2. Never edit ledger rows to repair a mistake. Add a correcting entry.
 3. A migration that removes or renames something is split in two releases: add and copy first, remove only after the new code has run for a week.
 4. If data is damaged, restore to a new database, check it, then point the app at it.
+5. A release older than passkeys resets passwords without removing them. Before switching passkey sign-in back on after such a rollback, delete every passkey (`DELETE FROM passkeys;`): people add them again.
+6. Server, web pages and phone app change together: a release can add a field the other side refuses (consent at sign-up, the currency of a bill). After rolling the server back, ask people to reload open tabs, and expect newer phone builds to have sign-up and bills refused until the server is current again.
 
 Not rehearsed: there is no hosted release yet.
 

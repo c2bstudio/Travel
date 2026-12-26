@@ -3,7 +3,7 @@ import { deleteCookie } from "hono/cookie";
 import { z } from "zod";
 import { passwordProblem } from "../public/password.js";
 import { COOKIE, hashPassword, IDLE, requireUser, sessionToken, sha256, verifyPassword } from "./auth";
-import { audit, audited, inTransaction, pool } from "./db";
+import { audit, audited, inTransaction, pool, type Db } from "./db";
 import { body, limit, Problem, type Env } from "./http";
 
 const secret = z.string().min(1).max(200);
@@ -21,6 +21,12 @@ export async function confirm(userId: string, password: string) {
   return me;
 }
 
+/** The password may have been reset since it was checked, so the change holds the row and looks again. */
+async function stillProven(db: Db, userId: string, hash: string) {
+  const held = await db.query("SELECT 1 FROM user_credentials WHERE user_id = $1 AND password_hash = $2 FOR UPDATE", [userId, hash]);
+  if (!held.rowCount) throw new Problem(403, "Your current password is incorrect");
+}
+
 export const account = new Hono<Env>()
   .use(requireUser)
   .post("/password", async (c) => {
@@ -32,6 +38,7 @@ export const account = new Hono<Env>()
     const hash = await hashPassword(input.password);
     // all or nothing: a new password with old sessions still alive would be worse than no change
     await inTransaction(async (db) => {
+      await stillProven(db, userId, me.password_hash);
       await db.query("UPDATE user_credentials SET password_hash = $2 WHERE user_id = $1", [userId, hash]);
       // every other device signs in again; a pending reset link stops working
       await db.query("DELETE FROM sessions WHERE user_id = $1 AND id_hash <> $2", [userId, sha256(sessionToken(c)!)]);
@@ -80,6 +87,7 @@ export const account = new Hono<Env>()
       reviews: await rows("SELECT p.name AS place, r.rating, r.body, r.created_at, r.deleted_at FROM reviews r JOIN places p ON p.id = r.place_id WHERE r.user_id = $1"),
       reports: await rows("SELECT review_id, reason, created_at FROM review_reports WHERE user_id = $1"),
       trips: await rows("SELECT t.name, m.role, m.display_name, m.upi_id, m.joined_at, t.deleted_at FROM trip_members m JOIN trips t ON t.id = m.trip_id WHERE m.user_id = $1"),
+      payments: await rows("SELECT t.name AS trip, CASE WHEN m.id = s.from_member THEN 'paid' ELSE 'received' END AS direction, s.base_amount_minor, s.created_at FROM settlements s JOIN trip_members m ON m.id IN (s.from_member, s.to_member) JOIN trips t ON t.id = s.trip_id WHERE m.user_id = $1 ORDER BY s.created_at"),
       passkeys: await rows("SELECT name, created_at, last_used_at FROM passkeys WHERE user_id = $1"),
       activity: await rows("SELECT action, at FROM audit_log WHERE user_id = $1 ORDER BY at DESC"),
       plans: await rows("SELECT t.name AS trip, p.name AS place, i.day_index + 1 AS day, i.visit_time, i.note, i.deleted_at FROM trip_items i JOIN trip_members m ON m.trip_id = i.trip_id AND m.user_id = $1 JOIN trips t ON t.id = i.trip_id JOIN places p ON p.id = i.place_id"),
@@ -94,8 +102,11 @@ export const account = new Hono<Env>()
   .post("/delete", async (c) => {
     const input = await body(c, z.strictObject({ password: secret }));
     const userId = c.get("userId");
-    await confirm(userId, input.password);
+    const me = await confirm(userId, input.password);
     await inTransaction(async (db) => {
+      await stillProven(db, userId, me.password_hash);
+      // the lock that removing a member takes, so whoever is chosen as heir cannot leave meanwhile
+      await db.query("SELECT pg_advisory_xact_lock(hashtext(id::text)) FROM (SELECT id FROM trips WHERE owner_id = $1 ORDER BY id) t", [userId]);
       // join_trip locks the trip row too, so nobody can join between choosing an heir and deleting
       await db.query("SELECT id FROM trips WHERE owner_id = $1 FOR UPDATE", [userId]);
       // a trip with another account holder passes to the one who joined first; otherwise it goes

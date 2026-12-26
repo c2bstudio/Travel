@@ -206,8 +206,9 @@ export const auth = new Hono<Env>()
       const used = await db.query("DELETE FROM email_tokens WHERE user_id = $1 AND id_hash = $2", [user.id, sha256(input.token)]);
       if (!used.rowCount) throw expired();
       await db.query("UPDATE user_credentials SET password_hash = $2 WHERE user_id = $1", [user.id, hash]);
-      await db.query("DELETE FROM sessions WHERE user_id = $1", [user.id]); // signs out every device
+      // passkeys first: a passkey sign-in under way finishes before this, so the next line ends its session too
       await db.query("DELETE FROM passkeys WHERE user_id = $1", [user.id]); // whoever took the account may have added one
+      await db.query("DELETE FROM sessions WHERE user_id = $1", [user.id]); // signs out every device
       await audit(db, user.id, "password.reset", c.get("requestId"));
       await db.query("COMMIT");
     } catch (e) {

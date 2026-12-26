@@ -7,6 +7,7 @@ import { useCallback, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { addDays, dateRange, dayName } from "@trailmate/shared";
 import { api, flush, readSealed } from "./api";
+import { seenRefusals } from "./outbox";
 import type { AppRoutes } from "./places";
 import { money } from "./trip-data";
 import { Page } from "./TripGate";
@@ -36,11 +37,13 @@ export function TripList({ myName, onOpen }: { myName: string; onOpen: (id: stri
       if (mine !== latest.current) return;
       setTrips(got.data.trips);
       setNote(got.offline ? "No connection. Showing your saved trips." : refused);
+      if (!got.offline && refused) await seenRefusals();
     } catch (e) {
       if (mine === latest.current) setNote(e instanceof Error ? e.message : "Something went wrong");
     }
   }, []);
-  useFocusEffect(useCallback(() => { void load(); }, [load]));
+  // leaving makes a load under way worthless, so it cannot mark as seen what was never on the screen
+  useFocusEffect(useCallback(() => { void load(); return () => { latest.current++; }; }, [load]));
 
   return (
     <ScrollView contentContainerStyle={s.page}>

@@ -107,3 +107,13 @@ The project `CLAUDE.md` restates the user's global rules (endpoint order, cookie
 - Every account or security change goes through `audited()` or `audit()` in the same transaction: action names, never values. An action on an unknown email must not add a query of its own, or timing shows which emails exist.
 - A new table gets `created_at`, `updated_at` and the `zz_touch` trigger (`npm run test:db` checks). Append-only triggers must run before it.
 - Soft delete (trips, stops, reviews, saved places): a restrictive row rule hides deleted rows from the signed-in role. A query on the service connection, a view or a SECURITY DEFINER function must filter `deleted_at IS NULL` itself.
+
+## From the review of the web app and early phone work
+- A change that follows a password check holds the credential row and compares the checked hash again. A reset may have happened in between.
+- What recovery removes, it removes in the order that catches a sign-in under way: the things that let someone in (passkeys) first, then the sessions.
+- Every "at most N" is counted under a lock held until the insert. Look for all of them when one is found.
+- A cache or draft kept on a device or in a page is tied to the account by id, changes hands before the new token is saved, and a request that began under the old account writes nothing.
+- A state that others caused (hidden by reports) is stored. Do not work it out from rows that a cascade can delete.
+- A form locks its inputs while it saves; read `FormData` before locking, a disabled input is left out.
+- A screen marks something as seen only while it is still open.
+

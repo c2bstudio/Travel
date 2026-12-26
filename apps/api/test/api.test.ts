@@ -645,6 +645,9 @@ describe("api", () => {
       expect((await send(reporter.cookie, "POST", `/me/reviews/${review!.id}/report`, { reason: "abuse" })).status).toBe(204);
     }
     expect(await shown()).toHaveLength(0);
+    // a reporter leaving does not bring the review back
+    await pool.query("DELETE FROM review_reports WHERE review_id = $1 AND user_id = (SELECT user_id FROM review_reports WHERE review_id = $1 LIMIT 1)", [review!.id]);
+    expect(await shown()).toHaveLength(0);
 
     const file = await send(author.cookie, "GET", "/account/export");
     expect((await send(author.cookie, "POST", "/account/export", {})).status).toBe(200);
@@ -652,6 +655,13 @@ describe("api", () => {
     const data = (await file.json()) as { account: { email: string }; reviews: unknown[] };
     expect([data.account.email, data.reviews.length]).toEqual([author.email, 1]);
     expect(JSON.stringify(data)).not.toContain("password");
+    expect(data).toHaveProperty("payments", []);
+
+    // a sign-up renewed with a live link is left alone, however old the account row is
+    const renewed = (await pool.query<{ id: string }>("INSERT INTO users (email, name, created_at) VALUES ($1, 'Again', now() - interval '8 days') RETURNING id", [`${randomUUID()}@example.com`])).rows[0]!.id;
+    await pool.query("INSERT INTO email_tokens (user_id, id_hash, expires_at) VALUES ($1, gen_random_uuid()::text::bytea, now() + interval '1 hour')", [renewed]);
+    await purge();
+    expect((await pool.query("SELECT 1 FROM users WHERE id = $1", [renewed])).rowCount).toBe(1);
 
     await pool.query("INSERT INTO users (email, name, created_at) VALUES ($1, 'Old', now() - interval '8 days')", [`${randomUUID()}@example.com`]);
     expect((await purge()).accounts).toBeGreaterThan(0);
@@ -764,5 +774,87 @@ describe("signed-in devices", () => {
     expect((await call("/account/sessions/nonsense", me.cookie, "DELETE")).status).toBe(400);
     expect((await call(`/account/sessions/${mine!.id}`, me.cookie, "DELETE")).status).toBe(204);
     expect((await call("/account/sessions", me.cookie)).status).toBe(401);
+  });
+});
+
+describe("two things at once, and input at its limits", () => {
+  const passkey = async (cookie: string) => {
+    const made = await call("/account/passkeys/options", cookie, "POST", { password: PASSWORD });
+    const device = fakeDevice();
+    const both = `${cookie}; ${cookies(made, "__Host-wa")}`;
+    return () => call("/account/passkeys", both, "POST", { name: "Phone", response: device.create(made.json.challenge) });
+  };
+  const idOf = async (email: string) => (await pool.query<{ id: string }>("SELECT id FROM users WHERE email = $1", [email])).rows[0]!.id;
+  const pause = () => new Promise((done) => setTimeout(done, 1000));
+
+  /** A password reset that has changed the credential but not committed, with `start` arriving meanwhile. */
+  async function duringReset(userId: string, start: () => Promise<{ status: number }>) {
+    const reset = await pool.connect();
+    try {
+      await reset.query("BEGIN");
+      await reset.query("UPDATE user_credentials SET password_hash = 'changed.changed' WHERE user_id = $1", [userId]);
+      const running = start();
+      await pause();
+      await reset.query("DELETE FROM sessions WHERE user_id = $1", [userId]);
+      await reset.query("COMMIT");
+      return (await running).status;
+    } finally {
+      reset.release();
+    }
+  }
+
+  it("lets no password change, deletion or new passkey overtake a password reset", async () => {
+    const a = await user("Change"), b = await user("Gone"), c = await user("Adding");
+    const [ida, idb, idc] = await Promise.all([idOf(a.email), idOf(b.email), idOf(c.email)]);
+    expect(await duringReset(ida, () => call("/account/password", a.cookie, "POST", { current: PASSWORD, password: "another long passphrase 42" }))).toBe(403);
+    expect((await pool.query("SELECT 1 FROM user_credentials WHERE user_id = $1 AND password_hash = 'changed.changed'", [ida])).rowCount).toBe(1);
+    expect(await duringReset(idb, () => call("/account/delete", b.cookie, "POST", { password: PASSWORD }))).toBe(403);
+    expect((await pool.query("SELECT 1 FROM users WHERE id = $1", [idb])).rowCount).toBe(1);
+    const add = await passkey(c.cookie);
+    expect(await duringReset(idc, add)).toBe(401);
+    expect((await pool.query("SELECT 1 FROM passkeys WHERE user_id = $1", [idc])).rowCount).toBe(0);
+  });
+
+  it("keeps the passkey and saved-place limits when two arrive together", async () => {
+    const me = await user("Limits");
+    const userId = await idOf(me.email);
+    await pool.query("INSERT INTO passkeys (id, user_id, public_key, counter, name) SELECT $1::text || n, $1::uuid, '\\x00', 0, 'old' FROM generate_series(1, 9) n", [userId]);
+    const [first, second] = [await passkey(me.cookie), await passkey(me.cookie)];
+    expect((await Promise.all([first(), second()])).map((r) => r.status).sort()).toEqual([201, 409]);
+    expect((await pool.query("SELECT 1 FROM passkeys WHERE user_id = $1", [userId])).rowCount).toBe(10);
+
+    const places = (await pool.query<{ id: string }>(
+      `INSERT INTO places (osm_id, osm_type, category, name, geom) SELECT 80000 + n, 'n', 'atm', 'Cap', ST_SetSRID(ST_MakePoint(10, 10), 4326)::geography
+         FROM generate_series(1, 201) n ON CONFLICT (osm_type, osm_id) DO UPDATE SET name = 'Cap' RETURNING id`)).rows.map((r) => r.id);
+    await pool.query("INSERT INTO saved_places (user_id, place_id) SELECT $1, unnest($2::uuid[])", [userId, places.slice(0, 199)]);
+    const saves = await Promise.all(places.slice(199).map((id) => call(`/me/saved/${id}`, me.cookie, "PUT")));
+    expect(saves.map((r) => r.status).sort()).toEqual([204, 409]);
+  });
+
+  it("passes a deleted owner's trip to a member, and reports money and websites honestly", async () => {
+    const own = await user("Leaver"), friend = await user("Heir");
+    const tripId = (await call("/trips", own.cookie, "POST", { name: "Handed on", displayName: "L" })).json.id;
+    const invite = (await call(`/trips/${tripId}/invite`, own.cookie, "POST", { minutes: 30 })).json;
+    await call("/join", friend.cookie, "POST", { token: invite.token, displayName: "H" });
+    const members = (await call(`/trips/${tripId}`, own.cookie)).json.members as { id: string; role: string }[];
+    const [ownerId, friendId] = ["owner", "member"].map((role) => members.find((m) => m.role === role)!.id);
+
+    const huge = await call(`/trips/${tripId}/expenses`, own.cookie, "POST",
+      { id: randomUUID(), title: "Too big", amount: 100_000_000_000, currency: "USD", rate: "999999", paidBy: ownerId, split: { mode: "equal", members: [ownerId] } });
+    expect(huge.status).toBe(400);
+
+    expect((await call(`/trips/${tripId}/settlements`, friend.cookie, "POST", { id: randomUUID(), from: friendId, to: ownerId, amount: 500 })).status).toBe(201);
+    const file = (await call("/account/export", friend.cookie)).json;
+    expect(file.payments).toMatchObject([{ trip: "Handed on", direction: "paid", base_amount_minor: "500" }]);
+
+    expect((await call("/account/delete", own.cookie, "POST", { password: PASSWORD })).status).toBe(204);
+    expect((await call(`/trips/${tripId}`, friend.cookie, "PATCH", { name: "Mine now" })).status).toBe(204);
+
+    await pool.query(`INSERT INTO places (osm_id, osm_type, category, name, geom, tags) VALUES
+      (81001, 'n', 'atm', 'Real site', ST_SetSRID(ST_MakePoint(72, 12), 4326)::geography, '{"website": "example.org"}'),
+      (81002, 'n', 'atm', 'Bad site', ST_SetSRID(ST_MakePoint(72, 12), 4326)::geography, '{"website": "javascript:alert(1)"}')
+      ON CONFLICT (osm_type, osm_id) DO NOTHING`);
+    const found = JSON.stringify((await call("/discover?category=atm&lng=72&lat=12&radius=2000&website=1")).json);
+    expect([found.includes("Real site"), found.includes("Bad site")]).toEqual([true, false]);
   });
 });

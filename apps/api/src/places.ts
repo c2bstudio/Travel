@@ -14,7 +14,7 @@ const uuid = (value: string | undefined) => {
 
 // OpenStreetMap text is written by the public: every field is length-capped and links must be http(s).
 const clip = (value: string | undefined, max = 200) => value?.trim().slice(0, max) || null;
-const webUrl = (value: string | undefined) => {
+export const webUrl = (value: string | undefined) => {
   try {
     const url = new URL(value?.includes("://") ? value : `https://${value}`);
     return value && /^https?:$/.test(url.protocol) && url.hostname.includes(".") ? url.href.slice(0, 300) : null;
@@ -152,6 +152,8 @@ export const me = new Hono<Env>()
     limit(`save:${userId}`, 60);
     // service connection here and below: a deleted row is unreadable to the user's role, yet saving again revives it
     await inTransaction(async (db) => {
+      // one save at a time for each person, or two at once both pass the limit
+      await db.query("SELECT pg_advisory_xact_lock(hashtextextended('saved:' || $1, 0))", [userId]);
       const count = await db.query<{ n: number }>("SELECT count(*)::int AS n FROM saved_places WHERE user_id = $1 AND deleted_at IS NULL", [userId]);
       if (count.rows[0]!.n >= 200) throw new Problem(409, "You can save up to 200 places");
       await db.query(`INSERT INTO saved_places (user_id, place_id) VALUES ($1, $2)

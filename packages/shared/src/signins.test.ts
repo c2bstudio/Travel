@@ -57,7 +57,7 @@ describe("sign-ins", () => {
     const done = gate.begin()({
       claim: (wanted) => swapIn({
         write: () => new Promise<void>((go) => (written = go)),
-        move: async () => void did.push("replaced"),
+        move: () => void did.push("replaced"),
         discard: () => void did.push("discarded"),
       }, wanted),
       keep: async () => void did.push("kept"),
@@ -69,6 +69,15 @@ describe("sign-ins", () => {
     written();
     await refused;
     expect(did).toEqual(["discarded"]);
+  });
+
+  it("lets nothing run between the last check and the replacement", async () => {
+    const did: string[] = [];
+    await swapIn({ write: async () => {}, move: () => void did.push("replaced"), discard: () => {} }, () => {
+      queueMicrotask(() => did.push("anything else"));
+      return true;
+    });
+    expect(did).toEqual(["replaced", "anything else"]);
   });
 
   it("removes a token from a write that failed, trying the removal twice", async () => {

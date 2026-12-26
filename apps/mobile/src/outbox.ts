@@ -66,7 +66,7 @@ function change<T>(edit: (store: Store) => T, wanted = () => true): Promise<T> {
     const locked = await aesEncryptAsync(new TextEncoder().encode(JSON.stringify(store)), (await key(true))!);
     await swapIn({
       write: async () => next.write(await locked.combined()),
-      move: () => next.move(file(), { overwrite: true }),
+      move: () => next.moveSync(file(), { overwrite: true }),
       discard: () => next.delete(),
     }, wanted);
     for (const f of plain()) if (f.exists) f.delete();

@@ -3,7 +3,7 @@
 // test: uses DATABASE_URL if already set (CI), otherwise a throwaway container, then runs the API tests.
 import { spawnSync, execSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 
 const mode = process.argv[2];
 if (mode !== "dev" && mode !== "test") throw new Error("usage: node scripts/db.mjs dev|test");
@@ -28,14 +28,16 @@ function start(password) {
     if (!exists) docker(["rm", "-fv", name]); // a half-made database must not be reused
     throw new Error(`database in ${name} did not become ready`);
   }
-  if (!exists) {
-    for (const file of ["db/schema.sql", "db/app-role.sql"]) {
-      const r = docker(["exec", "-i", name, "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-q"], readFileSync(file, "utf8"));
-      if (r.status !== 0) {
-        docker(["rm", "-fv", name]);
-        throw new Error(`${file} failed: ${r.stderr}`);
-      }
-    }
+  // migrations are written to run again safely, so an existing database picks up new ones here
+  const migrations = readdirSync("db/migrations").sort().map((f) => `db/migrations/${f}`);
+  // One transaction: an older file redefines views and functions that a newer one tightens, and nobody may see the
+  // in-between, also when a start is interrupted.
+  const files = exists ? migrations : ["db/schema.sql", "db/app-role.sql", ...migrations];
+  const sql = files.map((file) => `\\echo ${file}\n${readFileSync(file, "utf8")}`).join("\n");
+  const r = docker(["exec", "-i", name, "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-q"], sql);
+  if (r.status !== 0) {
+    if (!exists) docker(["rm", "-fv", name]);
+    throw new Error(`database setup failed after ${r.stdout.trim().split("\n").at(-1)}: ${r.stderr}`);
   }
   const address = docker(["port", name, "5432/tcp"]).stdout.split("\n")[0].trim();
   const url = new URL(`postgres://${address}/postgres`);

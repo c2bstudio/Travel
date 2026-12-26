@@ -4,24 +4,27 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { passwordProblem } from "../public/password.js";
-import { pool } from "./db";
+import { audit, audited, pool } from "./db";
 import { body, limit, perIp, Problem, type Env } from "./http";
 import { mail } from "./mail";
 
 const derive = promisify(argon2);
 const PARAMS = { memory: 19456, passes: 2, parallelism: 1, tagLength: 32 }; // OWASP argon2id minimum
 const SESSION_DAYS = 7;
-const IDLE = "24 hours";
-const COOKIE = "__Host-sid";
+export const IDLE = "24 hours";
+export const COOKIE = "__Host-sid";
+const PASSWORD_PROOF = `INSERT INTO sessions (id_hash, user_id, expires_at, client)
+     SELECT $1::bytea, user_id, now() + make_interval(days => $3), $5 FROM user_credentials
+      WHERE user_id = $2 AND password_hash = $4 FOR SHARE`;
 
 export const sha256 = (s: string) => createHash("sha256").update(s).digest();
 
-async function hashPassword(password: string, salt = randomBytes(16)): Promise<string> {
+export async function hashPassword(password: string, salt = randomBytes(16)): Promise<string> {
   const tag = await derive("argon2id", { ...PARAMS, message: password, nonce: salt });
   return `${salt.toString("base64")}.${tag.toString("base64")}`;
 }
 
-async function verifyPassword(password: string, stored: string): Promise<boolean> {
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
   const [salt = "", tag = ""] = stored.split(".");
   const actual = (await hashPassword(password, Buffer.from(salt, "base64"))).split(".")[1]!;
   return actual.length === tag.length && timingSafeEqual(Buffer.from(actual), Buffer.from(tag));
@@ -35,23 +38,20 @@ const DUMMY = hashPassword(randomBytes(16).toString("hex"));
 const wantsToken = (c: Context<Env>) => c.req.header("x-client") === "mobile" && !c.req.header("origin");
 
 const bearer = (c: Context<Env>) => /^Bearer +([\w-]{20,100})$/i.exec(c.req.header("authorization") ?? "")?.[1];
-const sessionToken = (c: Context<Env>) => (c.req.header("authorization") ? bearer(c) : getCookie(c, COOKIE));
+export const sessionToken = (c: Context<Env>) => (c.req.header("authorization") ? bearer(c) : getCookie(c, COOKIE));
 
 /** Starts a session and returns what to add to the response body: the token for mobile, nothing for browsers. */
-async function startSession(c: Context<Env>, userId: string, checkedHash: string): Promise<{ token?: string }> {
+/** `insert` writes the session only while what was just checked (password or passkey) still stands. */
+export async function startSession(c: Context<Env>, userId: string, insert: string, proof: string, refused: Problem): Promise<{ token?: string }> {
   const old = sessionToken(c);
   if (old) await pool.query("DELETE FROM sessions WHERE id_hash = $1", [sha256(old)]);
   await pool.query("DELETE FROM sessions WHERE user_id = $1 AND expires_at < now()", [userId]);
   const token = randomBytes(32).toString("base64url");
-  // Only while the password that was checked is still the current one. The row lock makes a reset running at the
-  // same moment either finish first (no session) or wait and then delete this session.
-  const made = await pool.query(
-    `INSERT INTO sessions (id_hash, user_id, expires_at)
-     SELECT $1::bytea, user_id, now() + make_interval(days => $3) FROM user_credentials
-      WHERE user_id = $2 AND password_hash = $4 FOR SHARE`,
-    [sha256(token), userId, SESSION_DAYS, checkedHash],
-  );
-  if (!made.rowCount) throw new Problem(401, "Email or password is incorrect");
+  // The row lock makes a reset or removal running at the same moment either finish first (no session)
+  // or wait and then delete this session.
+  const made = await audited(userId, "session.start", c.get("requestId"), insert,
+    [sha256(token), userId, SESSION_DAYS, proof, wantsToken(c) ? "phone" : "web"], insert === PASSWORD_PROOF ? "password" : "passkey");
+  if (!made) throw refused;
   if (wantsToken(c)) return { token };
   setCookie(c, COOKIE, token, { httpOnly: true, secure: true, sameSite: "Lax", path: "/", maxAge: SESSION_DAYS * 86400 });
   return {};
@@ -74,7 +74,8 @@ export const requireUser: MiddlewareHandler<Env> = async (c, next) => {
 
 const email = z.email().max(254).transform((s) => s.toLowerCase());
 const password = z.string().min(8).max(200);
-const Signup = z.strictObject({ email, password, name: z.string().trim().min(1).max(60) });
+// accept: the terms and privacy notice, and being 13 or older
+const Signup = z.strictObject({ email, password, name: z.string().trim().min(1).max(60), accept: z.literal(true) });
 // Sign-in checks size only: a badly formed email or short password gets the same answer as a wrong one.
 const attempt = z.string().min(1).max(200);
 const Login = z.strictObject({ email: z.string().trim().max(254).transform((s) => s.toLowerCase()), password: attempt });
@@ -115,8 +116,8 @@ export const auth = new Hono<Env>()
       await db.query("BEGIN");
       // an unverified account can be claimed again; a verified one is left alone
       const made = await db.query<{ id: string }>(
-        `INSERT INTO users (email, name) VALUES ($1, $2)
-         ON CONFLICT (email) DO UPDATE SET name = excluded.name WHERE users.verified_at IS NULL RETURNING id`,
+        `INSERT INTO users (email, name, terms_accepted_at) VALUES ($1, $2, now())
+         ON CONFLICT (email) DO UPDATE SET name = excluded.name, terms_accepted_at = now() WHERE users.verified_at IS NULL RETURNING id`,
         [input.email, input.name],
       );
       id = made.rows[0]?.id;
@@ -126,9 +127,12 @@ export const auth = new Hono<Env>()
           [id, hash],
         );
         await db.query(
-          `INSERT INTO email_tokens (user_id, id_hash, expires_at) VALUES ($1, $2, now() + interval '1 hour')
-           ON CONFLICT (user_id) DO UPDATE SET id_hash = excluded.id_hash, expires_at = excluded.expires_at`,
-          [id, sha256(token)],
+          `WITH link AS (
+             INSERT INTO email_tokens (user_id, id_hash, expires_at) VALUES ($1, $2, now() + interval '1 hour')
+             ON CONFLICT (user_id) DO UPDATE SET id_hash = excluded.id_hash, expires_at = excluded.expires_at RETURNING user_id
+           )
+           INSERT INTO audit_log (user_id, action, request_id) SELECT user_id, 'account.signup', $3 FROM link`,
+          [id, sha256(token), c.get("requestId")],
         );
       }
       await db.query("COMMIT");
@@ -155,8 +159,8 @@ export const auth = new Hono<Env>()
     if (!user || !ok) throw new Problem(401, "That code or password is incorrect");
     const used = await pool.query("DELETE FROM email_tokens WHERE user_id = $1 AND id_hash = $2", [user.id, sha256(input.token)]);
     if (!used.rowCount) throw new Problem(401, "That code or password is incorrect");
-    await pool.query("UPDATE users SET verified_at = now() WHERE id = $1", [user.id]);
-    return c.json({ name: user.name, ...(await startSession(c, user.id, user.password_hash)) });
+    await audited(user.id, "account.verify", c.get("requestId"), "UPDATE users SET verified_at = now() WHERE id = $1", [user.id]);
+    return c.json({ name: user.name, id: user.id, ...(await startSession(c, user.id, PASSWORD_PROOF, user.password_hash, new Problem(401, "Email or password is incorrect"))) });
   })
   .post("/login", perIp("login", 10), async (c) => {
     const input = await body(c, Login);
@@ -164,7 +168,7 @@ export const auth = new Hono<Env>()
     const user = await account(input.email);
     const ok = await verifyPassword(input.password, user?.password_hash ?? (await DUMMY));
     if (!user || !ok || !user.verified) throw new Problem(401, "Email or password is incorrect");
-    return c.json({ name: user.name, ...(await startSession(c, user.id, user.password_hash)) });
+    return c.json({ name: user.name, id: user.id, ...(await startSession(c, user.id, PASSWORD_PROOF, user.password_hash, new Problem(401, "Email or password is incorrect"))) });
   })
   // Same answer and same single query whether or not the account exists.
   .post("/forgot", perIp("forgot", 5), async (c) => {
@@ -173,10 +177,13 @@ export const auth = new Hono<Env>()
     const token = randomBytes(32).toString("base64url");
     // one token per account: verification is for unverified accounts, reset is for verified ones
     const made = await pool.query(
-      `INSERT INTO email_tokens (user_id, id_hash, expires_at)
-       SELECT id, $2::bytea, now() + interval '1 hour' FROM users WHERE email = $1 AND verified_at IS NOT NULL AND deleted_at IS NULL
-       ON CONFLICT (user_id) DO UPDATE SET id_hash = excluded.id_hash, expires_at = excluded.expires_at`,
-      [input.email, sha256(token)],
+      `WITH link AS (
+         INSERT INTO email_tokens (user_id, id_hash, expires_at)
+         SELECT id, $2::bytea, now() + interval '1 hour' FROM users WHERE email = $1 AND verified_at IS NOT NULL AND deleted_at IS NULL
+         ON CONFLICT (user_id) DO UPDATE SET id_hash = excluded.id_hash, expires_at = excluded.expires_at RETURNING user_id
+       )
+       INSERT INTO audit_log (user_id, action, request_id) SELECT user_id, 'password.reset_request', $3 FROM link`,
+      [input.email, sha256(token), c.get("requestId")],
     );
     if (made.rowCount) send(c, mail.sendReset(input.email, `${origin()}/?reset=${token}`));
     return c.json({ message: "If that email has an account, we sent a link to set a new password" }, 202);
@@ -199,7 +206,10 @@ export const auth = new Hono<Env>()
       const used = await db.query("DELETE FROM email_tokens WHERE user_id = $1 AND id_hash = $2", [user.id, sha256(input.token)]);
       if (!used.rowCount) throw expired();
       await db.query("UPDATE user_credentials SET password_hash = $2 WHERE user_id = $1", [user.id, hash]);
+      // passkeys first: a passkey sign-in under way finishes before this, so the next line ends its session too
+      await db.query("DELETE FROM passkeys WHERE user_id = $1", [user.id]); // whoever took the account may have added one
       await db.query("DELETE FROM sessions WHERE user_id = $1", [user.id]); // signs out every device
+      await audit(db, user.id, "password.reset", c.get("requestId"));
       await db.query("COMMIT");
     } catch (e) {
       await db.query("ROLLBACK").catch(() => {});
@@ -210,7 +220,7 @@ export const auth = new Hono<Env>()
     return c.json({ message: "Password changed. Sign in with the new one" });
   })
   .post("/logout", requireUser, async (c) => {
-    await pool.query("DELETE FROM sessions WHERE id_hash = $1", [sha256(sessionToken(c)!)]);
+    await audited(c.get("userId"), "session.end", c.get("requestId"), "DELETE FROM sessions WHERE id_hash = $1", [sha256(sessionToken(c)!)]);
     deleteCookie(c, COOKIE, { path: "/", secure: true });
     return c.body(null, 204);
   })

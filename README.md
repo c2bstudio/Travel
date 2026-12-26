@@ -16,6 +16,9 @@ MVP scope: web + Android only (iOS deferred). Free-tier MVP costs about $37 in y
 | [docs/04-implementation-plan.md](docs/04-implementation-plan.md) | Step-by-step 22-week plan with exit gates |
 | [docs/05-hosting-and-costs.md](docs/05-hosting-and-costs.md) | Hosting choices, monthly cost by scale, Google API cost levers |
 | [docs/06-tier2-checklist.md](docs/06-tier2-checklist.md) | Pre-build system design checklist (Tier 2) |
+| [docs/13-runbook.md](docs/13-runbook.md) | Backup, restore, rollback, alerts, breach plan |
+| [docs/14-phase-status.md](docs/14-phase-status.md) | What each phase has now and what is waiting |
+| [docs/15-test-list.md](docs/15-test-list.md) | What to test by hand on the web and an Android phone |
 
 ## Diagrams (open in a browser)
 
@@ -52,7 +55,7 @@ npm run import:osm
 npm run dev
 ```
 
-Then open http://localhost:8787. New accounts are confirmed, and passwords reset, with links that `npm run dev` prints in its console. The demo covers Discover (OpenStreetMap places for Goa), sign-in, trips with invite codes, and expense splitting. Sign-in scenarios and security levels are in [docs/08-sign-in-scenarios.md](docs/08-sign-in-scenarios.md).
+Then open http://localhost:8787. New accounts are confirmed, and passwords reset, with links that `npm run dev` prints in its console. The demo covers Discover (OpenStreetMap places for Goa), sign-in, trips with invite codes, and expense splitting. Sign-in scenarios and security levels are in [docs/08-sign-in-scenarios.md](docs/08-sign-in-scenarios.md), and Discover scenarios in [docs/09-discover-scenarios.md](docs/09-discover-scenarios.md). Account and trip scenarios are in [docs/10-accounts-and-trips-scenarios.md](docs/10-accounts-and-trips-scenarios.md). Expense scenarios are in [docs/11-expenses-scenarios.md](docs/11-expenses-scenarios.md). The current screens are described in [docs/12-experience-scenarios.md](docs/12-experience-scenarios.md). The stylesheet is built automatically by `npm run dev`; database changes in `db/migrations` are applied by `npm run db:up`.
 
 ## Run the Android app on a phone
 
@@ -68,8 +71,39 @@ adb reverse tcp:8081 tcp:8081
 npm run android -w @trailmate/mobile
 ```
 
-The command installs Expo Go (Expo's test app) if the phone does not have it.
+The command installs Expo Go (Expo's test app) if the phone does not have it. The Map tab does not work inside Expo Go; it needs the real app.
 
-Not built yet: offline maps, Google ratings, passkeys or Google sign-in, other currencies, email delivery and hosting.
+### The real app, with offline maps
+
+Needs the Android SDK, Java 17 or 21 and `ANDROID_HOME` set. It builds a debug app with the code packed inside, installs it and leaves the dev server out.
+
+```powershell
+cd apps/mobile
+```
+```powershell
+npx expo prebuild -p android
+```
+```powershell
+New-Item -ItemType Directory -Force android/app/src/main/assets
+```
+```powershell
+npx expo export:embed --platform android --dev false --entry-file index.ts --bundle-output android/app/src/main/assets/index.android.bundle --assets-dest android/app/src/main/res
+```
+```powershell
+cd android
+```
+```powershell
+./gradlew.bat assembleDebug
+```
+```powershell
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+```powershell
+adb reverse tcp:8787 tcp:8787
+```
+
+Keep `npm run dev` running for sign-in and syncing. If the build stops with a download timeout, set `$env:GRADLE_OPTS = "-Djava.net.preferIPv4Stack=true"` and run it again. The first build takes 15 minutes or more.
+
+Not built yet: Google ratings and sign-in, email delivery and hosting.
 
 Tests that need Docker: `npm run test:api` and `npm run test:db`.

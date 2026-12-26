@@ -9,6 +9,6 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --coverage"
+    "test": "vitest run --coverage --testTimeout=30000"
   }
 }

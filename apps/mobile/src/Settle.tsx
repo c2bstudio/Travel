@@ -21,8 +21,8 @@ export function Settle({ navigation, route }: NativeStackScreenProps<AppRoutes, 
       { text: "Not yet", style: "cancel" },
       { text: "Paid", onPress: () => void run(async () => {
         // the id comes from what is on screen, so a retry, a reopened screen or a second phone records it once
-        // the server looks through every payment; a copy saved by an earlier version only has the newest 100
-        const same = trip?.lastPaid?.[`${t.from}:${t.to}:${t.amount}`] ?? trip?.payments.find((p) => p.from === t.from && p.to === t.to && p.amount === t.amount)?.id;
+        // named by the server from every payment, not only the newest 100 listed
+        const same = trip?.lastPaid?.[`${t.from}:${t.to}:${t.amount}`];
         const seen = paymentSeed(id, t, same);
         const paymentId = uuidFrom(await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, seen));
         await api(`/trips/${id}/settlements`, "POST", { id: paymentId, ...t });
@@ -34,7 +34,7 @@ export function Settle({ navigation, route }: NativeStackScreenProps<AppRoutes, 
     <Page title="Settle up" onBack={() => navigation.goBack()} loading={!trip} error={error} onRetry={() => void reload()}>
       {trip && data ? (
         <>
-          {data.offline ? <Text style={s.message}>No connection. These sums are from the last copy.</Text> : null}
+          {data.offline ? <Text style={s.message}>No connection. These sums are from the last copy. Connect to record a payment.</Text> : null}
           {data.queued.length ? <Text style={s.message}>{`Not counted yet, waiting to be sent: ${data.queued.map((q) => q.label).join(", ")}`}</Text> : null}
           {data.offline || data.queued.length ? <Button title="Try to connect" small onPress={() => void reload()} /> : null}
           <Text accessibilityRole="header" style={s.title}>
@@ -54,7 +54,7 @@ export function Settle({ navigation, route }: NativeStackScreenProps<AppRoutes, 
                 <Text style={s.muted}>{to?.upi ? `To ${to.upi}` : t.to === trip.me ? "Add your UPI id under People" : `${to?.name ?? "They"} has not added a UPI id`}</Text>
                 {link ? <Button title="Pay with a UPI app" primary onPress={() => void Linking.openURL(link).catch(() => setMessage("No UPI app was found on this phone"))} /> : null}
                 {t.to === trip.me ? <Button title="Send a request" primary onPress={() => void Share.share({ message: `${trip.trip.name}: please pay me ${money(t.amount)}.${to?.upi ? ` My UPI id is ${to.upi}.` : ""}` })} /> : null}
-                {involved || owner ? <Button title="Mark as paid" disabled={busy} onPress={() => markPaid(t, words)} /> : null}
+                {involved || owner ? <Button title="Mark as paid" disabled={busy || data.offline || !trip.lastPaid} onPress={() => markPaid(t, words)} /> : null}
               </View>
             );
           })}

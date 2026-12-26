@@ -168,7 +168,7 @@ erDiagram
 
 TLS already encrypts everything. This second layer keeps the bodies with passwords, bills, payments, balances and UPI ids unreadable to anything that can read inside TLS: a proxy, a logging layer, or a certificate someone installed on the phone. It is not end-to-end: the server reads the data.
 
-**What it does not protect.** The session token travels as a header. Whoever can read inside TLS can take it and ask the server for the trips themselves, balances and UPI ids included, until the session is signed out or expires. The layer only stops passive reading of bodies (logs, traces) and keeps the password from them. Certificate pinning (phase 6, needs the domain) is what closes this.
+**What it does not protect.** The session token travels as a header. Whoever can read inside TLS can take it and ask the server for the trips themselves, balances and UPI ids included, until the session is signed out or expires. The layer only stops passive reading of bodies (logs, traces) and keeps the password from them. Certificate pinning (phase 6, needs the domain) makes reading inside TLS much harder. It does not help if the token leaks from a log or at the server's own TLS endpoint, and it does not tie the token to the encrypted session.
 
 ```mermaid
 sequenceDiagram

@@ -77,7 +77,7 @@ Also: lists come in pages of 20; the next page and a tapped place are fetched ea
 
 **How RSA is used.** The app carries the server's public key. When it starts, it makes a random AES key, sends it once wrapped with RSA, and then encrypts sensitive bodies with AES: sign-in, password change, UPI id, bills, balances and data export. Unwrapping took 7 ms on this computer and encrypting 20 KB took 0.06 ms, so the cost is about one RSA step per session.
 
-**What it does and does not add.** TLS already encrypts everything. This extra layer keeps passwords, bills and other sensitive bodies from being read in proxy logs or traces. It does not stop someone who intercepts TLS from taking the session token and reading the trips with it (certificate pinning is for that). It is not end-to-end: the server can read the data, which it must to add up balances. Public place data is left to TLS so that it can be cached. The format is the standard one (JWE), not a home-made protocol, and two keys are accepted at once so they can be rotated.
+**What it does and does not add.** TLS already encrypts everything. This extra layer keeps passwords, bills and other sensitive bodies from being read in proxy logs or traces. It does not stop someone who intercepts TLS from taking the session token and reading the trips with it (certificate pinning makes that much harder, it does not end it). It is not end-to-end: the server can read the data, which it must to add up balances. Public place data is left to TLS so that it can be cached. The format is the standard one (JWE), not a home-made protocol, and two keys are accepted at once so they can be rotated.
 
 ## 6. Look and motion
 

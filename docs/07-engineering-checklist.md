@@ -117,3 +117,14 @@ The project `CLAUDE.md` restates the user's global rules (endpoint order, cookie
 - A form locks its inputs while it saves; read `FormData` before locking, a disabled input is left out.
 - A screen marks something as seen only while it is still open.
 
+## From the review of the Android app
+- A rule that a later migration tightens is replayed with it: apply all files in one transaction.
+- Two paths take the row lock and the advisory lock in one order, and use `FOR NO KEY UPDATE` when rows that reference the locked one are inserted meanwhile.
+- A test that must fail without a fix is run once with the fix removed. Keep no copies inside `db/migrations`: every file there is applied.
+- Never identify "the last one like this" from a list that is cut off at N.
+- A notice is cleared only when the person acknowledges it, and the list is read when it is shown.
+- Every screen lies behind the app lock, first-run screens included. Signing out also closes open dialogs.
+- A dialog service queues questions and answers every caller once.
+- A check that focuses a field runs after the form is unlocked.
+- A new sensitive write is added to the sealed routes, and answers with a body.
+

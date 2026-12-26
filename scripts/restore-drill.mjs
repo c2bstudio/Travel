@@ -35,6 +35,8 @@ try {
   backup = run(["exec", source, "pg_dump", "-U", "postgres", "-Fc", `--snapshot=${snapshot}`, "postgres"]);
 } finally {
   holder.stdin.end(); // ends the transaction that kept the snapshot
+  // waited for: the blocking commands below would otherwise keep the end of input from reaching it
+  if (holder.exitCode === null) await new Promise((done) => holder.once("close", done));
 }
 try {
   run(["run", "-d", "--name", copy, "-e", "POSTGRES_PASSWORD=drill", "postgis/postgis:17-3.5"]);

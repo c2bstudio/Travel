@@ -87,8 +87,10 @@ export function Plan({ navigation, route }: NativeStackScreenProps<AppRoutes, "P
             // the place screen adds to this day of this trip
             const last = stops.at(-1);
             // saved before leaving, or the place screen could read the previous day
-            void remember("plan-day", { trip: id, day }).catch(() => {})
-              .then(() => navigation.navigate("Search", { centre: last ? { lat: last.lat, lng: last.lng, label: last.name } : PANAJI }));
+            void run(async () => {
+              await remember("plan-day", { trip: id, day }); // not saved: stay, or the place would go to another day
+              navigation.navigate("Search", { centre: last ? { lat: last.lat, lng: last.lng, label: last.name } : PANAJI });
+            });
           }} />
         </>
       ) : null}

@@ -1,7 +1,7 @@
 // Builds the Android app for a phone on the same Wi-Fi as this computer. `npm run apk`
 // The address is built into the app, so build again if this computer's address changes.
 import { execSync } from "node:child_process";
-import { copyFileSync } from "node:fs";
+import { copyFileSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { lanAddress } from "./lan.mjs";
 
@@ -18,6 +18,9 @@ const env = {
 };
 const run = (command, cwd) => execSync(command, { cwd, env, stdio: "inherit" });
 const entry = execSync(`node -e "require('expo/scripts/resolveAppEntry')" "${app}" android absolute`, { cwd: app, encoding: "utf8" }).trim();
+
+// the native project is not in git: a fresh checkout makes it first
+if (!existsSync(join(android, "gradlew"))) run("npx expo prebuild -p android", app);
 
 // a debug build runs the bundle saved here, so it is written again every time
 run(`npx expo export:embed --reset-cache --platform android --dev false --entry-file "${entry}" --bundle-output android/app/src/main/assets/index.android.bundle --assets-dest android/app/src/main/res`, app);

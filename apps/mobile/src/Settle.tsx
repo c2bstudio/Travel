@@ -21,9 +21,9 @@ export function Settle({ navigation, route }: NativeStackScreenProps<AppRoutes, 
       { text: "Not yet", style: "cancel" },
       { text: "Paid", onPress: () => void run(async () => {
         // the id comes from what is on screen, so a retry, a reopened screen or a second phone records it once
-        // shortcut: the list holds the newest 100 payments; page it before a trip can have more
-        const same = trip?.payments.find((p) => p.from === t.from && p.to === t.to && p.amount === t.amount);
-        const seen = paymentSeed(id, t, same?.id);
+        // the server looks through every payment; a copy saved by an earlier version only has the newest 100
+        const same = trip?.lastPaid?.[`${t.from}:${t.to}:${t.amount}`] ?? trip?.payments.find((p) => p.from === t.from && p.to === t.to && p.amount === t.amount)?.id;
+        const seen = paymentSeed(id, t, same);
         const paymentId = uuidFrom(await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, seen));
         await api(`/trips/${id}/settlements`, "POST", { id: paymentId, ...t });
         await reload();
@@ -32,8 +32,11 @@ export function Settle({ navigation, route }: NativeStackScreenProps<AppRoutes, 
 
   return (
     <Page title="Settle up" onBack={() => navigation.goBack()} loading={!trip} error={error} onRetry={() => void reload()}>
-      {trip ? (
+      {trip && data ? (
         <>
+          {data.offline ? <Text style={s.message}>No connection. These sums are from the last copy.</Text> : null}
+          {data.queued.length ? <Text style={s.message}>{`Not counted yet, waiting to be sent: ${data.queued.map((q) => q.label).join(", ")}`}</Text> : null}
+          {data.offline || data.queued.length ? <Button title="Try to connect" small onPress={() => void reload()} /> : null}
           <Text accessibilityRole="header" style={s.title}>
             {trip.transfers.length === 0 ? "Everyone is even" : `${money(trip.transfers.reduce((sum, t) => sum + t.amount, 0))} still to pay`}
           </Text>

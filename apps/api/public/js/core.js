@@ -104,6 +104,7 @@ export async function busy(control, action) {
     toast(e.message, "bad");
   } finally {
     locked.forEach((b) => (b.disabled = false));
+    if (form) control.querySelector('[aria-invalid="true"]')?.focus(); // a locked field could not take the focus
   }
 }
 

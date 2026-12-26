@@ -68,7 +68,7 @@ export function SignUp({ navigation }: Props<"SignUp">) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [accept, setAccept] = useState(false);
-  const { busy, message, run } = useAction();
+  const { busy, message, setMessage, run } = useAction();
   const strength = passwordStrength(password, email, name);
 
   const create = () => run(async () => {
@@ -92,7 +92,9 @@ export function SignUp({ navigation }: Props<"SignUp">) {
         <View style={[a.box, accept && { backgroundColor: colors.violet }]}>{accept ? <Icon name="check" size={18} color="#fff" /> : null}</View>
         <Text style={[s.text, { flex: 1 }]}>I am 13 or older and accept the terms and privacy notice.</Text>
       </Pressable>
-      <Button title="Read the terms and privacy notice" link onPress={() => void Linking.openURL(BASE).catch(() => {})} />
+      {([["terms", "Read the terms"], ["privacy", "Read the privacy notice"]] as const).map(([page, title]) => (
+        <Button key={page} title={title} link onPress={() => void Linking.openURL(`${BASE}/#/${page}`).catch(() => setMessage(`Could not open ${BASE}/#/${page}`))} />
+      ))}
       <Note text={message} />
       <Button title={busy ? "Creating…" : "Create account"} primary disabled={busy} onPress={create} />
     </Page>

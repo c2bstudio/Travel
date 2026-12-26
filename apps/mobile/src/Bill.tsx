@@ -80,11 +80,11 @@ export function AddBill({ navigation, route }: NativeStackScreenProps<AppRoutes,
           <Field label="What for" value={title} onChangeText={setTitle} autoCapitalize="sentences" maxLength={120} editable={!busy} />
           <Text style={s.muted}>Paid by</Text>
           <View style={s.row}>
-            {trip.members.map((m) => <Button key={m.id} title={nameOf(trip, m.id)} label={`Paid by ${nameOf(trip, m.id)}`} small selected={m.id === paidBy} onPress={() => setPayer(m.id)} />)}
+            {trip.members.map((m) => <Button key={m.id} title={nameOf(trip, m.id)} label={`Paid by ${nameOf(trip, m.id)}`} small selected={m.id === paidBy} disabled={busy} onPress={() => setPayer(m.id)} />)}
           </View>
           <Text style={s.muted}>Split</Text>
           <View style={s.row}>
-            {MODES.map(([key, label]) => <Button key={key} title={label} small selected={mode === key} onPress={() => { setMode(key); setTyped({}); }} />)}
+            {MODES.map(([key, label]) => <Button key={key} title={label} small selected={mode === key} disabled={busy} onPress={() => { setMode(key); setTyped({}); }} />)}
           </View>
           {trip.members.map((m) => {
             const who = nameOf(trip, m.id);

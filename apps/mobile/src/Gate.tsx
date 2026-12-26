@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AppState, Modal, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { coverAsks } from "./Dialog";
 import { lockOn, unlock } from "./lock";
 import { Badge, Button, colors, s, Title, useAction } from "./ui";
 
@@ -15,6 +16,10 @@ export function Gate({ children, onSignOut }: { children: ReactNode; onSignOut: 
   const { busy, message, run } = useAction();
   if (locked === false) opened.current = true;
   const open = () => void run(async () => { await unlock(); setLocked(false); });
+  useEffect(() => {
+    coverAsks(locked !== false); // nothing with account data opens over the lock
+    return () => coverAsks(false);
+  }, [locked]);
 
   useEffect(() => {
     // a setting that cannot be read counts as on: the unlock button reads it again

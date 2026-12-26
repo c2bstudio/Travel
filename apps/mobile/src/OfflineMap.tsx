@@ -6,9 +6,10 @@ import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Linking, ScrollView, Text, View } from "react-native";
 import { ask } from "./Dialog";
-import { api, flush, notSaved, readSealed } from "./api";
+import { api, flush, readSealed } from "./api";
+import { tellRefused } from "./refused";
 import { metres, type Saved } from "./Emergency";
-import { dropPlaces, keepPlaces, savedPlaces, waiting, seenRefusals } from "./outbox";
+import { dropPlaces, keepPlaces, savedPlaces, waiting } from "./outbox";
 import type { AppRoutes } from "./places";
 import { Button, colors, Field, Row, s, useAction } from "./ui";
 
@@ -43,9 +44,6 @@ export function OfflineMap({ tripId }: { tripId?: string }) {
     })));
   }, []);
 
-  const alive = useRef(true);
-  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-
   // a download started before this screen opened reports to nobody here, so ask while one is unfinished
   useEffect(() => {
     if (!areas.some((a) => a.percentage < 100)) return;
@@ -57,7 +55,8 @@ export function OfflineMap({ tripId }: { tripId?: string }) {
     run(async () => {
       await list();
       setPlaces(await savedPlaces<Saved>());
-      setUnsent((await waiting()).length);
+      // the map opens even when the waiting bills cannot be read; they stay on the phone
+      await waiting().then((q) => setUnsent(q.length), () => setMessage("The bills waiting on this phone could not be read"));
       try {
         setStops(tripId ? (await readSealed<{ items: Stop[] }>(`/trips/${tripId}/view`)).data.items : []);
       } catch (e) {
@@ -110,9 +109,8 @@ export function OfflineMap({ tripId }: { tripId?: string }) {
     const refused = await flush();
     const left = (await waiting()).length;
     setUnsent(left);
-    setMessage(notSaved(refused) || (left ? "Still no connection. They are kept on this phone." : "Sent."));
-    // not while another screen covers this one: the message has not been seen yet
-    if (refused.length && alive.current && navigation.isFocused()) await seenRefusals(refused.length);
+    setMessage(left ? "Still no connection. They are kept on this phone." : refused.length ? "" : "Sent.");
+    void tellRefused();
   });
   const resume = (area: Area) => run(async () => { await (await OfflineManager.getPack(area.id)).resume(); await list(); });
   const look = async () => {

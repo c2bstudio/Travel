@@ -105,10 +105,10 @@ export const account = new Hono<Env>()
     const me = await confirm(userId, input.password);
     await inTransaction(async (db) => {
       await stillProven(db, userId, me.password_hash);
-      // the lock that removing a member takes, so whoever is chosen as heir cannot leave meanwhile
+      // Rows first, then the trip locks: the order join_trip takes them in. The row lock keeps others from joining, and
+      // still lets a bill or guest being saved reference the trip. The trip lock keeps the chosen heir from being removed.
+      await db.query("SELECT id FROM trips WHERE owner_id = $1 ORDER BY id FOR NO KEY UPDATE", [userId]);
       await db.query("SELECT pg_advisory_xact_lock(hashtext(id::text)) FROM (SELECT id FROM trips WHERE owner_id = $1 ORDER BY id) t", [userId]);
-      // join_trip locks the trip row too, so nobody can join between choosing an heir and deleting
-      await db.query("SELECT id FROM trips WHERE owner_id = $1 FOR UPDATE", [userId]);
       // a trip with another account holder passes to the one who joined first; otherwise it goes
       await db.query(
         `WITH heir AS (

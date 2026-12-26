@@ -6,8 +6,8 @@ import { Image } from "expo-image";
 import { useCallback, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { addDays, dateRange, dayName } from "@trailmate/shared";
-import { api, flush, notSaved, readSealed } from "./api";
-import { seenRefusals } from "./outbox";
+import { api, flush, readSealed } from "./api";
+import { tellRefused } from "./refused";
 import type { AppRoutes } from "./places";
 import { money } from "./trip-data";
 import { Page } from "./TripGate";
@@ -32,12 +32,12 @@ export function TripList({ myName, onOpen }: { myName: string; onOpen: (id: stri
     const mine = ++latest.current;
     setNote("");
     try {
-      const refused = await flush();
+      await flush();
       const got = await readSealed<{ trips: Summary[] }>("/trips/view");
       if (mine !== latest.current) return;
       setTrips(got.data.trips);
-      setNote(got.offline ? "No connection. Showing your saved trips." : notSaved(refused));
-      if (!got.offline && refused.length) await seenRefusals(refused.length);
+      setNote(got.offline ? "No connection. Showing your saved trips." : "");
+      void tellRefused();
     } catch (e) {
       if (mine === latest.current) setNote(e instanceof Error ? e.message : "Something went wrong");
     }

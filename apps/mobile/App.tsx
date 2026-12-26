@@ -3,7 +3,7 @@ import { NavigationContainer } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
-import { ask, Dialogs } from "./src/Dialog";
+import { ask, clearAsks, Dialogs } from "./src/Dialog";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { api, ApiError, cached, clearSession, hasSession } from "./src/api";
 import { CheckEmail, Forgot, SignIn, SignUp, Splash, Welcome, type AuthRoutes, type SignedIn } from "./src/Auth";
@@ -70,12 +70,12 @@ export default function App() {
     .then((ask) => setMe({ name, ask }));
 
   const signOut = async () => {
-    const unsent = (await waiting()).length;
+    const unsent = await waiting().then((q) => q.length, () => -1); // -1: they cannot be read
     if (unsent) {
-      const go = await new Promise<boolean>((done) => ask("Bills not sent yet", `${unsent} will be lost if you sign out now.`, [
+      const go = await new Promise<boolean>((done) => ask("Bills not sent yet", unsent < 0 ? "Bills waiting on this phone could not be read. They will be lost if you sign out now." : `${unsent} will be lost if you sign out now.`, [
         { text: "Stay signed in", style: "cancel", onPress: () => done(false) },
         { text: "Sign out", style: "destructive", onPress: () => done(true) },
-      ], { onDismiss: () => done(false) }));
+      ], { onDismiss: () => done(false), overLock: true }));
       if (!go) return;
     }
     await forget();
@@ -88,6 +88,7 @@ export default function App() {
     await forget();
     await dropLock().catch(() => {});
     await clearSession();
+    clearAsks();
     setMe(null);
   };
 
@@ -109,10 +110,11 @@ export default function App() {
             <Stack.Screen name="Forgot" component={Forgot} />
           </Stack.Navigator>
         </NavigationContainer>
-      ) : me.ask ? (
-        <Onboarding onDone={() => { void remember(SKIPPED, true).catch(() => {}); setMe({ ...me, ask: false }); }} />
       ) : (
         <Gate onSignOut={() => void signOut()}>
+        {me.ask ? (
+          <Onboarding onDone={() => { void remember(SKIPPED, true).catch(() => {}); setMe((was) => was && { ...was, ask: false }); }} />
+        ) : (
         <NavigationContainer>
           <Signed.Navigator screenOptions={{ headerShown: false, animation: reduced ? "none" : "slide_from_right" }}>
             <Signed.Screen name="Tabs">{() => <Home name={me.name} onSignOut={signOut} />}</Signed.Screen>
@@ -136,6 +138,7 @@ export default function App() {
             <Signed.Screen name="WriteReview" component={WriteReview} options={{ animation: reduced ? "none" : "slide_from_bottom" }} />
           </Signed.Navigator>
         </NavigationContainer>
+        )}
         </Gate>
       )}
       <Dialogs />

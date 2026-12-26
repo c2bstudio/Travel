@@ -89,6 +89,7 @@ export function Place({ navigation, route }: NativeStackScreenProps<AppRoutes, "
           <Button title={saved ? "Saved" : "Save"} selected={saved} disabled={busy || saved === undefined} onPress={() => run(async () => {
             await api(`/me/saved/${id}`, saved ? "DELETE" : "PUT");
             setSaved(!saved);
+            mine.reload(); // a look begun before this save must not put the old state back
           })} />
           {p.phone ? <Button title="Call" label={`Call ${p.phone}`} onPress={() => open(`tel:${p.phone!.replace(/[^\d+]/g, "")}`)} /> : null}
           {p.website ? <Button title="Website" onPress={() => open(p.website!)} /> : null}

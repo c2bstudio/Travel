@@ -857,4 +857,54 @@ describe("two things at once, and input at its limits", () => {
     const found = JSON.stringify((await call("/discover?category=atm&lng=72&lat=12&radius=2000&website=1")).json);
     expect([found.includes("Real site"), found.includes("Bad site")]).toEqual([true, false]);
   });
+  it("lets a guest be added while someone is joining", async () => {
+    const own = await user("Host"), friend = await user("Joiner");
+    const tripId = (await call("/trips", own.cookie, "POST", { name: "Busy", displayName: "H" })).json.id;
+    const invite = (await call(`/trips/${tripId}/invite`, own.cookie, "POST", { minutes: 30 })).json;
+    // what adding a guest does: the trip lock first, then a row that points at the trip
+    const adding = await pool.connect();
+    try {
+      await adding.query("BEGIN");
+      await adding.query("SELECT pg_advisory_xact_lock(hashtext($1))", [tripId]);
+      const joining = call("/join", friend.cookie, "POST", { token: invite.token, displayName: "J" });
+      await pause();
+      await adding.query("INSERT INTO trip_members (trip_id, display_name, role) VALUES ($1, 'Guest', 'guest')", [tripId]);
+      await adding.query("COMMIT");
+      expect((await joining).status).toBe(200);
+    } finally {
+      adding.release();
+    }
+
+  });
+
+  it("hides a review that three people report at the same moment", async () => {
+    const writer = await user("Writer"), others = [await user("R1"), await user("R2"), await user("R3")];
+    const placeId = (await pool.query<{ id: string }>(
+      "INSERT INTO places (osm_id, osm_type, category, name, geom) VALUES (82001, 'n', 'atm', 'Reported', ST_SetSRID(ST_MakePoint(11, 11), 4326)::geography) ON CONFLICT (osm_type, osm_id) DO UPDATE SET name = 'Reported' RETURNING id")).rows[0]!.id;
+    const review = (await pool.query<{ id: string }>("INSERT INTO reviews (place_id, user_id, rating) VALUES ($1, $2, 1) RETURNING id", [placeId, await idOf(writer.email)])).rows[0]!.id;
+    const reports = await Promise.all(others.map((o) => call(`/me/reviews/${review}/report`, o.cookie, "POST", { reason: "spam" })));
+    expect(reports.map((r) => r.status)).toEqual([204, 204, 204]);
+    expect((await pool.query("SELECT 1 FROM reviews WHERE id = $1 AND hidden_at IS NOT NULL", [review])).rowCount).toBe(1);
+  });
+
+  it("names the newest like payment even after a hundred others", async () => {
+    const own = await user("Ledger");
+    const tripId = (await call("/trips", own.cookie, "POST", { name: "Long", displayName: "A" })).json.id;
+    for (const displayName of ["B", "C", "D"]) await call(`/trips/${tripId}/guests`, own.cookie, "POST", { displayName });
+    const members = (await call(`/trips/${tripId}`, own.cookie)).json.members as { id: string; name: string }[];
+    const [a, b, x, y] = ["A", "B", "C", "D"].map((n) => members.find((m) => m.name === n)!.id);
+    const bill = () => call(`/trips/${tripId}/expenses`, own.cookie, "POST", { id: randomUUID(), title: "Tea", amount: 200, paidBy: a, split: { mode: "equal", members: [a, b] } });
+    await bill();
+    const paid = randomUUID();
+    const first = await call(`/trips/${tripId}/settlements`, own.cookie, "POST", { id: paid, from: b, to: a, amount: 100 });
+    expect([first.status, first.json]).toEqual([201, { id: paid }]);
+    // a hundred newer payments between two others push it off the listed history
+    await pool.query(`INSERT INTO settlements (id, trip_id, from_member, to_member, base_amount_minor, created_at)
+      SELECT gen_random_uuid(), $1, $2, $3, 1, now() + n * interval '1 second' FROM generate_series(1, 100) n`, [tripId, x, y]);
+    await bill(); // the same debt again
+    const view = (await call(`/trips/${tripId}`, own.cookie)).json;
+    expect(view.payments.some((p: { id: string }) => p.id === paid)).toBe(false);
+    expect(view.lastPaid[`${b}:${a}:100`]).toBe(paid);
+  });
 });
+

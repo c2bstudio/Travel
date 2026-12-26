@@ -7,7 +7,7 @@ import type { Filters } from "@trailmate/shared";
 import { api } from "./api";
 import { ask } from "./Dialog";
 import type { IconName } from "./icons";
-import { recall, remember } from "./outbox";
+import { holder, recall, remember } from "./outbox";
 
 export type Centre = { lat: number; lng: number; label: string };
 export type Photo = { src: string; page: string; credit: string; license: string; nearby: boolean };
@@ -102,8 +102,9 @@ export function open(url: string) {
 export type Recent = { name: string; detail: string } & ({ id: string } | { lat: number; lng: number });
 export const recents = () => recall<Recent[]>("recent").then((list) => list ?? [], () => [] as Recent[]);
 export async function addRecent(item: Recent) {
+  const at = holder(); // whoever signs in while the list is read gets nothing of it
   const rest = (await recents()).filter((r) => r.name !== item.name || r.detail !== item.detail);
-  await remember("recent", [item, ...rest].slice(0, 5)).catch(() => {});
+  await remember("recent", [item, ...rest].slice(0, 5), at).catch(() => {});
 }
 
 const seen = new Map<string, Photo | null>(); // for this run of the app: scrolling back asks nothing again

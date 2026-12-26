@@ -3,8 +3,9 @@ ALTER TABLE reviews ADD COLUMN IF NOT EXISTS hidden_at timestamptz;
 -- runs as the owner: whoever reports may not write to someone else's review
 CREATE OR REPLACE FUNCTION hide_reported_review() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
-  -- the row lock makes reports arriving at once count one after the other
-  PERFORM 1 FROM reviews WHERE id = NEW.review_id FOR UPDATE;
+  -- the row lock makes reports arriving at once count one after the other; NO KEY so it does not clash with the
+  -- lock the other report's foreign key already holds
+  PERFORM 1 FROM reviews WHERE id = NEW.review_id FOR NO KEY UPDATE;
   UPDATE reviews SET hidden_at = now()
    WHERE id = NEW.review_id AND hidden_at IS NULL AND (SELECT count(*) FROM review_reports x WHERE x.review_id = NEW.review_id) >= 3;
   RETURN NULL;

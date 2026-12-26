@@ -16,8 +16,8 @@ export class ApiError extends Error {
 export const hasSession = async () => Boolean(await SecureStore.getItemAsync(KEY));
 export const clearSession = () => SecureStore.deleteItemAsync(KEY);
 
-// Passwords, email addresses, balances and UPI ids travel inside the encrypted session.
-const SEALED = /^\/(auth\/(signup|verify|login|forgot)|account\/(password|delete|export)|trips\/view|trips\/[0-9a-f-]+\/(view|upi))$/;
+// Passwords, email addresses, bills, payments, balances and UPI ids travel inside the encrypted session.
+const SEALED = /^\/(auth\/(signup|verify|login|forgot)|account\/(password|delete|export)|trips\/view|trips\/[0-9a-f-]+\/(view|upi|expenses|settlements))$/;
 
 async function exchange(path: string, method: string, headers: Record<string, string>, body?: string) {
   const token = await SecureStore.getItemAsync(KEY);
@@ -112,7 +112,7 @@ export async function send(path: string, data: unknown, label: string): Promise<
 }
 
 let flushing: Promise<string[]> | undefined;
-export const notSaved = (refused: string[]) => (refused.length ? `Not saved, please enter again: ${refused.join(", ")}` : "");
+export const notSaved = (refused: string[]) => `Please enter these again: ${refused.join(", ")}`;
 /** Sends what is waiting, oldest first. Returns what the server has refused and no screen has shown yet. */
 export function flush(): Promise<string[]> {
   flushing ??= (async () => {

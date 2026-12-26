@@ -64,7 +64,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
         <Text accessibilityLiveRegion="polite" style={[s.message, { color: colors.danger }]}>{message}</Text>
         <Button title={last ? (busy ? "Saving…" : "Finish") : "Continue"} primary disabled={busy || !chosen.length} onPress={next} />
         {step ? <Button title="Back" link onPress={() => setStep(step - 1)} /> : null}
-        <Button title="Skip" link onPress={onDone} />
+        <Button title="Skip" link disabled={busy} onPress={onDone} />
       </ScrollView>
     </SafeAreaView>
   );

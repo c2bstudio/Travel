@@ -73,7 +73,7 @@ async function tripView(tripId: string, userId: string) {
          FROM expenses e WHERE e.trip_id = $1 ORDER BY e.created_at DESC LIMIT 100`, [tripId])).rows;
     const payments = (await db.query(
       `SELECT id, from_member AS "from", to_member AS "to", base_amount_minor AS amount, created_at AS at
-         FROM settlements WHERE trip_id = $1 ORDER BY created_at DESC`, [tripId])).rows.map((p) => ({ ...p, amount: Number(p.amount) }));
+         FROM settlements WHERE trip_id = $1 ORDER BY created_at DESC, id`, [tripId])).rows.map((p) => ({ ...p, amount: Number(p.amount) }));
     // every bill and payment counts, not only the newest that are listed
     // shortcut: worked out on each view; keep running totals per pair once a trip holds thousands of bills
     const bills = (await db.query(
@@ -91,6 +91,11 @@ async function tripView(tripId: string, userId: string) {
       items,
       expenses: expenses.map((e) => ({ ...e, amount: Number(e.amount), originalAmount: Number(e.originalAmount) })),
       payments: payments.slice(0, 100),
+      // the newest payment like each transfer, from all of them: the app makes the next payment's id from it
+      lastPaid: Object.fromEntries(direct.flatMap((t) => {
+        const same = payments.find((p) => p.from === t.from && p.to === t.to && p.amount === t.amount);
+        return same ? [[`${t.from}:${t.to}:${t.amount}`, same.id]] : [];
+      })),
       balances: net,
       // beside the transfers, not in them: installed apps send a transfer back as it came when it is paid
       transfers: direct.map(({ from, to, amount }) => ({ from, to, amount })),
@@ -379,5 +384,5 @@ export const trips = new Hono<Env>()
         if (!same.rowCount) throw new Problem(409, "That payment id is already used");
       }
     });
-    return c.body(null, 201);
+    return c.json({ id: input.id }, 201); // a body, so the answer to a sealed request is sealed too
   });

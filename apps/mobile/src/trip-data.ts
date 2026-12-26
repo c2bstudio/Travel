@@ -2,8 +2,9 @@
 import { useFocusEffect } from "@react-navigation/native";
 import { useCallback, useRef, useState } from "react";
 import { formatMinor } from "@trailmate/shared";
-import { flush, notSaved, readSealed } from "./api";
+import { flush, readSealed } from "./api";
 import { waiting, type Queued } from "./outbox";
+import { tellRefused } from "./refused";
 
 export type Member = { id: string; name: string; role: "owner" | "member" | "guest"; upi: string | null };
 export type Stop = { id: string; day: number | null; time: string | null; placeId: string; name: string; category: string; lat: number; lng: number };
@@ -19,6 +20,7 @@ export type TripView = {
   transfers: { from: string; to: string; amount: number }[];
   // the bills and payments behind each transfer, keyed "from:to"; missing in a copy saved by an earlier version
   breakdown?: Record<string, { id: string; title: string; amount: number; payment: boolean }[]>;
+  lastPaid?: Record<string, string>; // "from:to:amount" -> the newest such payment
 };
 
 export const money = (minor: number) => formatMinor(minor, "INR");
@@ -33,13 +35,12 @@ export function useTrip(id: string) {
     const mine = ++latest.current;
     setError("");
     try {
-      const refused = await flush();
+      await flush();
       const got = await readSealed<TripView>(`/trips/${id}/view`);
       const queued = (await waiting()).filter((q) => q.path.startsWith(`/trips/${id}/`));
       if (mine !== latest.current) return;
       setData({ trip: got.data, offline: got.offline, queued });
-      // not marked as seen here: only some of these screens show it. The list of trips does.
-      setError(notSaved(refused));
+      void tellRefused();
     } catch (e) {
       if (mine === latest.current) setError(e instanceof Error ? e.message : "Something went wrong");
     }

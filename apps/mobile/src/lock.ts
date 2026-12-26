@@ -21,8 +21,8 @@ export async function setLock(on: boolean) {
 }
 
 export async function dropLock() {
-  await SecureStore.deleteItemAsync(FLAG);
-  await SecureStore.deleteItemAsync(ITEM);
+  await SecureStore.deleteItemAsync(FLAG); // the lock is off from here
+  await SecureStore.deleteItemAsync(ITEM).catch(() => {}); // a marker left behind does not turn it on again
 }
 
 /** Throws when the person does not get through. */

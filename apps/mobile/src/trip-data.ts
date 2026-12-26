@@ -2,7 +2,7 @@
 import { useFocusEffect } from "@react-navigation/native";
 import { useCallback, useRef, useState } from "react";
 import { formatMinor } from "@trailmate/shared";
-import { flush, readSealed } from "./api";
+import { flush, notSaved, readSealed } from "./api";
 import { waiting, type Queued } from "./outbox";
 
 export type Member = { id: string; name: string; role: "owner" | "member" | "guest"; upi: string | null };
@@ -38,7 +38,8 @@ export function useTrip(id: string) {
       const queued = (await waiting()).filter((q) => q.path.startsWith(`/trips/${id}/`));
       if (mine !== latest.current) return;
       setData({ trip: got.data, offline: got.offline, queued });
-      setError(refused);
+      // not marked as seen here: only some of these screens show it. The list of trips does.
+      setError(notSaved(refused));
     } catch (e) {
       if (mine === latest.current) setError(e instanceof Error ? e.message : "Something went wrong");
     }

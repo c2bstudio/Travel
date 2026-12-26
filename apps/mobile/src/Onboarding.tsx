@@ -52,7 +52,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
             return (
               <View key={`${q.key}-${value}`} style={o.cell}>
                 <Rise index={i}>
-                  <Press accessibilityRole={q.many ? "checkbox" : "radio"} accessibilityLabel={label} accessibilityState={{ checked: on }} onPress={() => choose(value)} style={[o.tile, on && o.on]}>
+                  <Press accessibilityRole={q.many ? "checkbox" : "radio"} accessibilityLabel={label} accessibilityState={{ checked: on }} disabled={busy} onPress={() => choose(value)} style={[o.tile, on && o.on]}>
                     <Image source={photo} style={StyleSheet.absoluteFill} contentFit="cover" />
                     <View style={[o.tag, on && { backgroundColor: colors.violet }]}><Text style={o.tagText}>{label}</Text></View>
                   </Press>
@@ -63,7 +63,7 @@ export function Onboarding({ onDone }: { onDone: () => void }) {
         </View>
         <Text accessibilityLiveRegion="polite" style={[s.message, { color: colors.danger }]}>{message}</Text>
         <Button title={last ? (busy ? "Saving…" : "Finish") : "Continue"} primary disabled={busy || !chosen.length} onPress={next} />
-        {step ? <Button title="Back" link onPress={() => setStep(step - 1)} /> : null}
+        {step ? <Button title="Back" link disabled={busy} onPress={() => setStep(step - 1)} /> : null}
         <Button title="Skip" link disabled={busy} onPress={onDone} />
       </ScrollView>
     </SafeAreaView>

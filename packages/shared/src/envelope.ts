@@ -10,7 +10,8 @@ export type Primitives = {
 };
 
 export type Reply = { status: number; type: string; text: string };
-export type Post = (path: string, method: string, body: string) => Promise<Reply>;
+/** `context` is whatever the caller of a request gave, on every attempt at it. */
+export type Post = (path: string, method: string, body: string, context?: unknown) => Promise<Reply>;
 
 export class SealedError extends Error {}
 
@@ -73,12 +74,13 @@ export function sealedChannel(p: Primitives, post: Post, now = () => Date.now())
   }
 
   /** `path` is what follows /v1. A refusal the server sends in the clear is returned as it is. */
-  return async function request(method: string, path: string, data: unknown, again = true): Promise<{ status: number; body: unknown }> {
+  // `sealed` marks an answer the route itself gave; one sent in the clear decided nothing about the content
+  return async function request(method: string, path: string, data: unknown, context?: unknown, again = true): Promise<{ status: number; body: unknown; sealed?: boolean }> {
     const s = await session();
     const jti = message();
     const header = { alg: "dir", enc: "A256GCM", kid: s.id, jti, iat: Math.floor(now() / 1000) + s.offset, htm: method, htu: `/v1${path}` };
-    const reply = await post(path, method, await seal(p, header, s.key, data));
-    if (reply.type.startsWith("application/jose")) return { status: reply.status, body: await open(p, s.key, reply.text, jti) };
+    const reply = await post(path, method, await seal(p, header, s.key, data), context);
+    if (reply.type.startsWith("application/jose")) return { status: reply.status, body: await open(p, s.key, reply.text, jti), sealed: true };
     if (reply.status === 204) return { status: 204, body: null };
     if (reply.status < 400) throw new SealedError("The server's answer was not encrypted");
     let problem: { type?: string } | null;
@@ -89,7 +91,7 @@ export function sealedChannel(p: Primitives, post: Post, now = () => Date.now())
     }
     if (again && reply.status === 409 && problem?.type === KEY_EXPIRED) {
       pending = undefined;
-      return request(method, path, data, false); // once, with a new session key
+      return request(method, path, data, context, false); // once, with a new session key
     }
     return { status: reply.status, body: problem };
   };

@@ -1,11 +1,11 @@
 // The account screens (docs/18, flow 1): welcome, sign up, check email, sign in, forgot password.
 import { Image } from "expo-image";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { KeyboardAvoidingView, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { passwordStrength } from "../../api/public/password.js";
-import { api, BASE } from "./api";
+import { abandonSignIn, api, BASE } from "./api";
 import { Badge, Button, colors, Field, font, Icon, Rise, s, Title, useAction } from "./ui";
 
 export type AuthRoutes = {
@@ -34,6 +34,14 @@ function Page({ photo, back, children }: { photo?: number; back?: () => void; ch
 }
 
 const Note = ({ text }: { text: string }) => <Text accessibilityLiveRegion="polite" style={[s.message, { color: colors.danger }]}>{text}</Text>;
+
+/** A sign-in still under way is given up when its screen is covered (Forgot password) or closed. */
+function useLeftScreen(navigation: { addListener: (event: "blur", done: () => void) => () => void }) {
+  useEffect(() => {
+    const stop = navigation.addListener("blur", abandonSignIn);
+    return () => { stop(); abandonSignIn(); };
+  }, [navigation]);
+}
 
 export function Splash({ error, onRetry }: { error: string; onRetry: () => void }) {
   return (
@@ -106,6 +114,7 @@ export function CheckEmail({ navigation, route, onDone }: Props<"CheckEmail"> & 
   const [password, setPassword] = useState("");
   const [typing, setTyping] = useState(false);
   const { busy, message, run } = useAction();
+  useLeftScreen(navigation);
 
   const confirm = () => run(async () => {
     if (!code.trim() || !password) throw new Error("Enter the code and your password");
@@ -135,6 +144,7 @@ export function SignIn({ navigation, route, onDone }: Props<"SignIn"> & { onDone
   const [email, setEmail] = useState(route.params?.email ?? "");
   const [password, setPassword] = useState("");
   const { busy, message, run } = useAction();
+  useLeftScreen(navigation);
 
   const signIn = () => run(async () => {
     if (!email.trim() || !password) throw new Error("Enter your email and password");

@@ -67,7 +67,7 @@ export function Settle({ navigation, route }: NativeStackScreenProps<AppRoutes, 
             <View key={r.id} style={s.section}>
               <Text style={s.heading}>{nameOf(trip, r.id)}</Text>
               <Text style={s.muted}>{`Paid for bills ${money(r.paid)}, own share ${money(r.share)}${r.sent ? `, paid back ${money(r.sent)}` : ""}${r.received ? `, got back ${money(r.received)}` : ""}`}</Text>
-              <Text style={s.text}>{r.net > 0 ? `Gets ${money(r.net)}` : r.net < 0 ? `Owes ${money(-r.net)}` : "All even"}</Text>
+              <Text style={s.text}>{r.net > 0 ? `Gets ${money(r.net)}` : r.net < 0 ? `Owes ${money(-r.net)}` : trip.transfers.some((t) => t.from === r.id || t.to === r.id) ? "Net zero" : "All even"}</Text>
             </View>
           ))}
           <Text style={s.muted}>You only pay the people who paid for your share. Bills between the same two people are set off against each other.</Text>

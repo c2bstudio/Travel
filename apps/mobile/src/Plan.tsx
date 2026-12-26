@@ -27,6 +27,8 @@ export function Plan({ navigation, route }: NativeStackScreenProps<AppRoutes, "P
   const { busy, message, run } = useAction();
   const trip = data?.trip;
   const days = trip ? dayCount(trip.trip.startsOn, trip.trip.endsOn, trip.items.map((i) => i.day ?? 0)) : 1;
+  // the last day goes when its only stop moves away
+  if (trip && day >= days) { setDay(days - 1); setChosen(undefined); }
   const stops = trip?.items.filter((i) => (i.day ?? 0) === day) ?? [];
   const route_ = dayRoute(stops);
   const label = (n: number) => (trip?.trip.startsOn ? dayName(addDays(trip.trip.startsOn, n)) : `Day ${n + 1}`);

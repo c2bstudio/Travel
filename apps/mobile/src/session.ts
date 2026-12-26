@@ -25,11 +25,11 @@ function primitives(serverKey: string): Primitives {
 /** The server's public key is built into the app (`npm run keys:new` writes it for development). */
 export function secureChannel(post: Post) {
   let channel: ReturnType<typeof sealedChannel> | undefined;
-  return (method: string, path: string, data: unknown) => {
+  return (method: string, path: string, data: unknown, context?: unknown) => {
     const serverKey = process.env.EXPO_PUBLIC_SERVER_KEY;
     // never fall back to sending a password without the envelope
     if (!serverKey) throw new Error("This build has no server key, so it cannot sign in safely");
     channel ??= sealedChannel(primitives(serverKey), post);
-    return channel(method, path, data);
+    return channel(method, path, data, context);
   };
 }

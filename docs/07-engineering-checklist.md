@@ -128,3 +128,11 @@ The project `CLAUDE.md` restates the user's global rules (endpoint order, cookie
 - A check that focuses a field runs after the form is unlocked.
 - A new sensitive write is added to the sealed routes, and answers with a body.
 
+
+## From the second review of the Android app
+- What is queued is dropped only on an answer from its own route. No session key, an unreadable answer or a refusal in the clear keeps it.
+- Every attempt at a write, retries inside a helper too, checks that the account that started it is still signed in. A sign-in that was left stores nothing.
+- A missing key is never read as "nothing saved": say what was lost.
+- A renamed read address still finds the copy saved under the old one, and a screen copes with the fields that copy lacks.
+- A response with balances or UPI ids is read through a sealed route, also when the screen wants only names.
+- "Zero net" is not "nothing to pay": payments between pairs can remain.

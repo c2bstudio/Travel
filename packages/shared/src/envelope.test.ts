@@ -34,7 +34,7 @@ describe("sealed channel", () => {
   it("exchanges one key, reuses it and renews it when it is old", async () => {
     let clock = 0;
     const c = channel((h) => answer(h, { ok: h.kid }), undefined, () => clock);
-    expect(await c.send()).toEqual({ status: 200, body: { ok: "k1" } });
+    expect(await c.send()).toEqual({ status: 200, body: { ok: "k1" }, sealed: true });
     await c.send();
     clock = 3_600_000;
     await c.send();
@@ -67,5 +67,15 @@ describe("sealed channel", () => {
     const c = channel(() => json(409, { type: "urn:trailmate:key-expired" }));
     expect((await c.send()).status).toBe(409);
     expect(c.paths).toEqual(["/session-key", "/auth/login", "/session-key", "/auth/login"]);
+  });
+
+  it("hands the caller's context to every attempt, so a retry can be refused for another account", async () => {
+    const seen: [string, unknown][] = [];
+    const request = sealedChannel(plain, async (path, _method, body, context) => {
+      seen.push([path, context]);
+      return path === "/session-key" ? answer(read(body.split(".")[0]!) as Header, made) : json(409, { type: "urn:trailmate:key-expired" });
+    });
+    expect(await request("POST", "/auth/login", {}, 7)).not.toHaveProperty("sealed"); // in the clear: the route decided nothing
+    expect(seen).toEqual([["/session-key", undefined], ["/auth/login", 7], ["/session-key", undefined], ["/auth/login", 7]]);
   });
 });

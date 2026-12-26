@@ -13,7 +13,8 @@ import { money } from "./trip-data";
 import { Page } from "./TripGate";
 import { Button, colors, Empty, Field, font, Press, s, Title, useAction } from "./ui";
 
-type Summary = { id: string; name: string; startsOn: string | null; endsOn: string | null; net: number };
+// dates and net are missing from a copy saved by an earlier build
+type Summary = { id: string; name: string; startsOn?: string | null; endsOn?: string | null; net?: number };
 
 const PHOTOS = [
   require("../assets/photos/palolem.jpg"), require("../assets/photos/hampi.jpg"), require("../assets/photos/varkala.jpg"),
@@ -53,13 +54,14 @@ export function TripList({ myName, onOpen }: { myName: string; onOpen: (id: stri
       {trips === undefined && !note ? <><View style={t.ghost} /><View style={t.ghost} /></> : null}
       {trips?.length === 0 ? <Empty icon="briefcase" text="No trips yet. Start one, or join a friend's with their code." /> : null}
       {trips?.map((trip) => {
-        const owed = trip.net > 0 ? `You get ${money(trip.net)}` : trip.net < 0 ? `You owe ${money(-trip.net)}` : "Settled";
-        const dates = dateRange(trip.startsOn, trip.endsOn);
+        const net = trip.net;
+        const owed = net === undefined ? "Connect to see sums" : net > 0 ? `You get ${money(net)}` : net < 0 ? `You owe ${money(-net)}` : "Net zero";
+        const dates = dateRange(trip.startsOn ?? null, trip.endsOn ?? null);
         return (
           <Press key={trip.id} accessibilityLabel={`${trip.name}, ${dates || "no dates"}, ${owed}`} onPress={() => onOpen(trip.id)} style={t.card}>
             <Image source={photoOf(trip.id)} style={StyleSheet.absoluteFill} contentFit="cover" accessible={false} />
             <View style={t.shade} />
-            <Text style={[t.pill, trip.net < 0 && { backgroundColor: colors.mint, color: colors.ink }, trip.net === 0 && { backgroundColor: "#fff", color: colors.ink }]}>{owed}</Text>
+            <Text style={[t.pill, (net ?? 0) < 0 && { backgroundColor: colors.mint, color: colors.ink }, !net && { backgroundColor: "#fff", color: colors.ink }]}>{owed}</Text>
             <View style={{ marginTop: "auto" }}>
               <Text style={t.name} numberOfLines={1}>{trip.name}</Text>
               {dates ? <Text style={t.dates}>{dates}</Text> : null}
@@ -81,10 +83,12 @@ const today = () => {
 export function DatePicker({ from, length, onFrom, onLength, unsure }: { from?: string; length: number; onFrom: (date?: string) => void; onLength: (days: number) => void; unsure?: boolean }) {
   const [first] = useState(today);
   const [back, setBack] = useState(0); // days asked for before the list's first
-  // a saved start before today is part of the list from the start
-  const [saved] = useState(from && from < first ? from : first);
+  // a saved start before today, or past the usual three months, is part of the list from the start
+  const [saved] = useState(from && (from < first || from > addDays(first, 89)) ? from : first);
   const start = addDays(saved, -back);
-  const count = 90 + (Date.parse(first) - Date.parse(start)) / 86_400_000;
+  const [more, setMore] = useState(0); // days asked for after the list's last
+  // a start far ahead opens the list there, so the days in between are not all drawn
+  const count = 90 + more + (saved > first ? back : (Date.parse(first) - Date.parse(start)) / 86_400_000);
   const row = { gap: 8 };
   return (
     <>
@@ -95,6 +99,7 @@ export function DatePicker({ from, length, onFrom, onLength, unsure }: { from?: 
         {Array.from({ length: count }, (_, i) => addDays(start, i)).map((date) => (
           <Button key={date} title={dayName(date)} label={dateRange(date, date)} small selected={from === date} onPress={() => onFrom(date)} />
         ))}
+        <Button title="Later" label="Show later dates" small onPress={() => setMore((n) => n + 90)} />
       </ScrollView>
       {from ? (
         <>

@@ -35,6 +35,11 @@ export function Members({ navigation, route }: NativeStackScreenProps<AppRoutes,
     ]);
   };
 
+  const invite = () => void run(async () => {
+    setCode(""); // the old one stops working, so it is not left up to be shared
+    setCode((await api<{ token: string }>(`/trips/${id}/invite`, "POST", { minutes: 10080 })).token);
+  });
+
   return (
     <Page title="People" onBack={() => navigation.goBack()} loading={!trip} error={error} onRetry={() => void reload()}>
       {trip ? (
@@ -46,11 +51,10 @@ export function Members({ navigation, route }: NativeStackScreenProps<AppRoutes,
                 <Text selectable style={m.code}>{code}</Text>
                 <Text style={[s.muted, { textAlign: "center" }]}>Works once and ends in 7 days. A new code stops this one.</Text>
                 <Button title="Share invite" icon="share-2" primary onPress={() => void Share.share({ message: `Join "${trip.trip.name}" on Trailmate. Choose Trips, Start or join, and enter this code: ${code}` })} />
+                <Button title="Make a new invite code" link disabled={busy} onPress={invite} />
               </View>
             ) : (
-              <Button title="Make an invite code" icon="share-2" primary disabled={busy} onPress={() => void run(async () => {
-                setCode((await api<{ token: string }>(`/trips/${id}/invite`, "POST", { minutes: 10080 })).token);
-              })} />
+              <Button title="Make an invite code" icon="share-2" primary disabled={busy} onPress={invite} />
             )
           ) : <Text style={s.muted}>The trip owner can invite more people.</Text>}
 

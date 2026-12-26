@@ -46,7 +46,9 @@ async function read(): Promise<Store> {
     }
   }
   const k = await key(false);
-  if (!k) return empty(); // the key went with a reinstall or a restore: nothing can open this file again
+  // The key went with a reinstall or a restore, so nothing can open this file again. Say so rather than
+  // pass it off as empty; signing in must still work, so it is a notice and not an error.
+  if (!k) return { ...empty(), refused: ["any bill added without a connection (this phone's saved copy cannot be opened)"] };
   const text = new TextDecoder().decode(await aesDecryptAsync(AESSealedData.fromCombined(bytes), k));
   return { ...empty(), ...(JSON.parse(text) as Partial<Store>) };
 }
@@ -86,7 +88,8 @@ export const sent = (item: Queued, at = generation) => change((s) => void (at ==
 export const claim = (user: string) => change((s) => {
   if (s.user === user) return;
   generation++;
-  Object.assign(s, empty(), { user });
+  // a store with no owner holds only that notice
+  Object.assign(s, empty(), { user }, s.user ? {} : { refused: s.refused });
 });
 
 /** A bill the server refused stays listed until a screen has shown it. */

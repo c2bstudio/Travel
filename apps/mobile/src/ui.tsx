@@ -38,15 +38,16 @@ export function Rise({ index = 0, children }: { index?: number; children: ReactN
 }
 
 /** A touch target that sinks a little while pressed. */
-export function Press({ children, style, onPress, disabled, ...a11y }: {
-  children: ReactNode; style?: object | object[]; onPress: () => void; disabled?: boolean;
+/** `placement` positions the touch target itself; `style` only dresses what is inside it. */
+export function Press({ children, style, placement, onPress, disabled, ...a11y }: {
+  children: ReactNode; style?: object | object[]; placement?: object; onPress: () => void; disabled?: boolean;
   accessibilityRole?: "button" | "tab" | "checkbox" | "radio"; accessibilityLabel?: string; accessibilityState?: { selected?: boolean; checked?: boolean; disabled?: boolean };
 }) {
   const reduced = useReducedMotion();
   const scale = useRef(new Animated.Value(1)).current;
   const to = (value: number) => Animated.timing(scale, { toValue: reduced === false ? value : 1, duration: 90, useNativeDriver: true }).start();
   return (
-    <Pressable accessibilityRole="button" {...a11y} disabled={disabled} onPress={onPress} onPressIn={() => to(0.96)} onPressOut={() => to(1)}>
+    <Pressable accessibilityRole="button" {...a11y} style={placement} disabled={disabled} onPress={onPress} onPressIn={() => to(0.96)} onPressOut={() => to(1)}>
       <Animated.View style={[style, { transform: [{ scale }] }]}>{children}</Animated.View>
     </Pressable>
   );

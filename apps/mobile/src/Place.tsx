@@ -67,7 +67,7 @@ export function Place({ navigation, route }: NativeStackScreenProps<AppRoutes, "
             {photo ? <Image source={{ uri: photo.src }} style={StyleSheet.absoluteFill} contentFit="cover" transition={200} accessible={false} />
               : <View style={d.blank}><Icon name={CATEGORIES[p.category]?.icon ?? "map-pin"} size={72} color="#ffffff" /></View>}
           </Animated.View>
-          <Press accessibilityLabel="Back" onPress={() => navigation.goBack()} style={[s.back, d.floating]}><Icon name="arrow-left" /></Press>
+          <Press accessibilityLabel="Back" onPress={() => navigation.goBack()} style={s.back} placement={d.floating}><Icon name="arrow-left" /></Press>
         </View>
         {photo ? (
           <Press accessibilityLabel={`Photo by ${photo.credit}, ${photo.license}. Opens its page.`} onPress={() => open(photo.page)}>
@@ -99,7 +99,7 @@ export function Place({ navigation, route }: NativeStackScreenProps<AppRoutes, "
         {mine.data?.trips.map((t) => <Button key={t.id} title={`Remove from ${t.name}`} icon="trash-2" disabled={busy} onPress={() => removeFrom(t)} />)}
         {mine.data ? <Button title={mine.data.trips.length ? "Add to another trip or day" : "Add to a trip"} link={mine.data.trips.length > 0} disabled={busy}
           onPress={() => run(async () => {
-            const all = (await api<{ trips: { id: string; name: string }[] }>("/me/summary")).trips;
+            const all = (await api<{ trips: { id: string; name: string }[] }>("/trips/view", "POST", {})).trips; // sealed: it carries balances
             // a trip stays on offer while the day it would go to does not have this place yet
             const at = await recall<{ trip: string; day: number }>("plan-day").catch(() => undefined);
             const others = all.filter((t) => !mine.data?.trips.find((had) => had.id === t.id)?.days.includes(at?.trip === t.id ? at.day : 0));

@@ -8,7 +8,8 @@ export const BASE = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8787";
 const KEY = "session";
 
 export class ApiError extends Error {
-  constructor(message: string, readonly status = 0) {
+  /** `decided` is false when what was sent never got an answer from its route, so it must be kept. */
+  constructor(message: string, readonly status = 0, readonly decided = true) {
     super(message);
   }
 }
@@ -19,8 +20,11 @@ export const clearSession = () => SecureStore.deleteItemAsync(KEY);
 // Passwords, email addresses, bills, payments, balances and UPI ids travel inside the encrypted session.
 const SEALED = /^\/(auth\/(signup|verify|login|forgot)|account\/(password|delete|export)|trips\/view|trips\/[0-9a-f-]+\/(view|upi|expenses|settlements))$/;
 
-async function exchange(path: string, method: string, headers: Record<string, string>, body?: string) {
+/** `at` is who was signed in when the call began: no attempt at it goes out under anyone else. */
+async function exchange(path: string, method: string, headers: Record<string, string>, body?: string, at?: number) {
   const token = await SecureStore.getItemAsync(KEY);
+  // checked after the token is read: the store changes hands before a new token is kept
+  if (at !== undefined && at !== holder()) throw new ApiError("You signed out, so this was not sent", 401, false);
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), 10_000);
   try {
@@ -40,7 +44,7 @@ async function exchange(path: string, method: string, headers: Record<string, st
   }
 }
 
-const sealed = secureChannel((path, method, body) => exchange(path, method, { "content-type": "application/jose" }, body));
+const sealed = secureChannel((path, method, body, at) => exchange(path, method, { "content-type": "application/jose" }, body, at as number | undefined));
 
 function parse(text: string): unknown {
   try {
@@ -50,36 +54,51 @@ function parse(text: string): unknown {
   }
 }
 
-export async function api<T = unknown>(path: string, method = "GET", data?: unknown): Promise<T> {
+// Only the newest sign-in may keep its session: one left behind must not replace whoever signed in after it.
+let signIns = 0;
+export const abandonSignIn = () => void signIns++;
+
+export async function api<T = unknown>(path: string, method = "GET", data?: unknown, at = holder()): Promise<T> {
+  const signIn = path === "/auth/login" || path === "/auth/verify" ? ++signIns : 0;
+  const left = () => { if (signIn !== signIns) throw new ApiError("That sign-in was left before it finished", 401); };
+  let decided = true;
   let status: number;
   let json: any; // eslint-disable-line @typescript-eslint/no-explicit-any
   if (SEALED.test(path)) {
     try {
-      ({ status, body: json } = await sealed(method, path, data));
+      const reply = await sealed(method, path, data, at);
+      ({ status, body: json } = reply);
+      decided = reply.sealed === true;
     } catch (e) {
-      if (e instanceof SealedError) throw new ApiError(e.message, 400);
+      // no session key, or an answer that cannot be read: nothing is known about what was sent
+      if (e instanceof SealedError) throw new ApiError(e.message, 400, false);
       throw e;
     }
   } else {
-    const res = await exchange(path, method, data ? { "content-type": "application/json" } : {}, data ? JSON.stringify(data) : undefined);
+    const res = await exchange(path, method, data ? { "content-type": "application/json" } : {}, data ? JSON.stringify(data) : undefined, at);
     status = res.status;
     // many writes answer 201 or 204 with nothing: that is success
     if (!res.text && status < 400) return null as T;
     json = parse(res.text);
   }
   if (status === 204) return null as T;
-  if (status >= 400) throw new ApiError(json?.title ?? "Something went wrong", status);
+  if (status >= 400) throw new ApiError(json?.title ?? "Something went wrong", status, decided);
   if (json === null) throw new ApiError("Something went wrong", status);
   // only sign-in answers carry a session; an invite answer also has a `token` and must not replace it
-  if (path === "/auth/login" || path === "/auth/verify") {
+  if (signIn) {
     // The store changes hands before the token is kept, so no start of the app can pair one person's
     // session with another's trips. An answer that does not say who it is erases nothing and signs no one in.
     if (typeof json.id !== "string") throw new ApiError("The server needs an update before you can sign in");
+    left();
     await claim(json.id).catch(() => { throw new ApiError("This phone's storage could not be prepared. Try again"); });
+    left();
     await SecureStore.setItemAsync(KEY, json.token);
   }
   return json as T;
 }
+
+// an earlier build saved the trip list and each trip under the addresses it read then
+const earlier = (path: string) => /^(\/trips(?:\/[0-9a-f-]+)?)\/view$/.exec(path)?.[1];
 
 /** A read that falls back to the last copy when there is no connection. */
 export async function cached<T>(path: string, method = "GET", body?: unknown): Promise<{ data: T; offline: boolean }> {
@@ -89,7 +108,8 @@ export async function cached<T>(path: string, method = "GET", body?: unknown): P
     await remember(path, data, at).catch(() => {}); // no room for a copy is no reason to hide what arrived
     return { data, offline: false };
   } catch (e) {
-    const copy = e instanceof ApiError && e.status === 0 ? await recall<T>(path) : undefined;
+    const old = earlier(path);
+    const copy = e instanceof ApiError && e.status === 0 ? await recall<T>(path) ?? (old ? await recall<T>(old) : undefined) : undefined;
     if (copy === undefined) throw e;
     return { data: copy, offline: true };
   }
@@ -120,11 +140,10 @@ export function flush(): Promise<string[]> {
     for (const item of await waiting()) {
       if (at !== holder()) break; // signed out or changed hands: nothing more goes under the new session
       try {
-        await api(item.path, "POST", item.data);
+        await api(item.path, "POST", item.data, at);
       } catch (e) {
-        const status = e instanceof ApiError ? e.status : 0;
-        // no connection, signed out, busy or a server fault: keep it for the next try
-        if (status === 0 || status === 401 || status === 429 || status >= 500) break;
+        // no connection, no secure session, signed out, busy or a server fault: keep it for the next try
+        if (!(e instanceof ApiError) || !e.decided || e.status === 0 || e.status === 401 || e.status === 429 || e.status >= 500) break;
         await refuse(item, at);
         continue;
       }

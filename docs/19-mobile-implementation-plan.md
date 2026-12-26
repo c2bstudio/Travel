@@ -29,6 +29,10 @@ Phone and computer on the same Wi-Fi. Test data only: apart from passwords and e
 ```powershell
 npm run db:up
 ```
+On a fresh database, load the places first, or the phone has nothing to list:
+```powershell
+npm run import:osm
+```
 ```powershell
 npm run dev:lan
 ```

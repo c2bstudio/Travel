@@ -30,7 +30,7 @@ export const tripCard = (t) =>
       h("p text-sm opacity-70", {}, `${t.people} ${t.people === 1 ? "person" : "people"}, ${t.stops} ${t.stops === 1 ? "stop" : "stops"}`),
       h("p text-sm", { class: t.balance < 0 ? "text-error" : t.balance > 0 ? "text-success" : "opacity-70" }, balanceText(t.balance, "You"))));
 
-const balanceText = (n, who) => (n === 0 ? `${who === "You" ? "You are" : `${who} is`} settled` : n > 0 ? `${who === "You" ? "You are" : `${who} is`} owed ${money(n)}` : `${who} ${who === "You" ? "owe" : "owes"} ${money(-n)}`);
+const balanceText = (n, who) => (n === 0 ? `${who === "You" ? "You are" : `${who} is`} net zero` : n > 0 ? `${who === "You" ? "You are" : `${who} is`} owed ${money(n)}` : `${who} ${who === "You" ? "owe" : "owes"} ${money(-n)}`);
 
 const drafts = new Map(); // half-typed bill per trip, so a redraw or tab switch keeps it
 const paying = new Map(); // id of a payment being recorded, kept across redraws so trying again records it once

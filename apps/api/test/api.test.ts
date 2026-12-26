@@ -595,6 +595,7 @@ describe("api", () => {
     expect((await app.request(`/v1/places/${id}/google`)).status).toBe(401);
     const { cookie } = await user("Gita");
     const ask = async () => (await app.request(`/v1/places/${id}/google`, { headers: { cookie } })).json();
+    vi.stubEnv("GOOGLE_PLACES_API_KEY", ""); // a key in the shell must not reach Google from a test
     expect(await ask()).toEqual({ status: "off" });
 
     vi.stubEnv("GOOGLE_PLACES_API_KEY", "test-key");

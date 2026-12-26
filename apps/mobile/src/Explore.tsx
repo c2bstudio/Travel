@@ -92,7 +92,7 @@ export function Search({ navigation, route }: NativeStackScreenProps<AppRoutes, 
     const timer = setTimeout(() => {
       api<{ places: Hint[] }>(`/suggest?q=${encodeURIComponent(q.trim())}&${at}`).then(
         (r) => { if (mine === latest.current) { setHints(r.places); setNote(r.places.length ? "" : "No place by that name. Press search to look for a town."); } },
-        (e: Error) => { if (mine === latest.current) setNote(e.message); },
+        (e: Error) => { if (mine === latest.current) { setHints([]); setNote(e.message); } }, // not the last words' results
       );
     }, 250);
     return () => clearTimeout(timer);

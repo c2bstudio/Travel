@@ -1,7 +1,7 @@
 // Security [27] and deleting the account [28].
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { useEffect, useState } from "react";
-import { StyleSheet, Switch, Text, View } from "react-native";
+import { BackHandler, StyleSheet, Switch, Text, View } from "react-native";
 import { ask } from "./Dialog";
 import { passwordStrength } from "../../api/public/password.js";
 import { api } from "./api";
@@ -85,8 +85,14 @@ export function Security({ navigation }: NativeStackScreenProps<AppRoutes, "Secu
 export function DeleteAccount({ navigation, onGone }: NativeStackScreenProps<AppRoutes, "DeleteAccount"> & Gone) {
   const [password, setPassword] = useState("");
   const { busy, message, run } = useAction();
+  // once the deletion is under way there is no way back that would keep the account
+  useEffect(() => {
+    if (!busy) return;
+    const held = BackHandler.addEventListener("hardwareBackPress", () => true);
+    return () => held.remove();
+  }, [busy]);
   return (
-    <Page title="Delete account" onBack={() => navigation.goBack()} loading={false} error="" onRetry={() => {}}>
+    <Page title="Delete account" onBack={() => { if (!busy) navigation.goBack(); }} loading={false} error="" onRetry={() => {}}>
       <Badge name="triangle-alert" tone={colors.pink} />
       <Title>Delete your account?</Title>
       <Text style={s.muted}>Your profile, reviews, saved places and the trips nobody else has joined are deleted. Shared bills stay, under “Former member”. You cannot undo this.</Text>
@@ -96,7 +102,7 @@ export function DeleteAccount({ navigation, onGone }: NativeStackScreenProps<App
         await api("/account/delete", "POST", { password });
         await onGone();
       })} />
-      <Button title="Keep my account" onPress={() => navigation.goBack()} />
+      <Button title="Keep my account" disabled={busy} onPress={() => navigation.goBack()} />
     </Page>
   );
 }

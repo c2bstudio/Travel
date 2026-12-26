@@ -59,7 +59,7 @@ export function Trip({ navigation, route }: NativeStackScreenProps<AppRoutes, "T
 
           <View style={t.hero}>
             <Text style={t.heroLabel}>{mine > 0 ? "You get back" : mine < 0 ? "You owe" : "You are"}</Text>
-            <Text style={t.heroAmount} adjustsFontSizeToFit numberOfLines={1}>{mine === 0 ? "All even" : money(Math.abs(mine))}</Text>
+            <Text style={t.heroAmount} adjustsFontSizeToFit numberOfLines={1}>{mine !== 0 ? money(Math.abs(mine)) : trip.transfers.some((x) => x.from === trip.me || x.to === trip.me) ? "Net zero" : "All even"}</Text>
             <Button title="Settle up" small onPress={() => navigation.navigate("Settle", { id })} />
           </View>
           {dates ? <Text style={s.muted}>{dates}</Text> : null}

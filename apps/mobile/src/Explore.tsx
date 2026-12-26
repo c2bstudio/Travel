@@ -87,12 +87,13 @@ export function Search({ navigation, route }: NativeStackScreenProps<AppRoutes, 
     const mine = ++latest.current;
     setTowns([]);
     setNote("");
-    if (q.trim().length < 2) { setHints([]); return; }
+    setHints([]); // the last words' results are not offered under new ones
+    if (q.trim().length < 2) return;
     // suggestions come from our own listings, so they may follow the typing
     const timer = setTimeout(() => {
       api<{ places: Hint[] }>(`/suggest?q=${encodeURIComponent(q.trim())}&${at}`).then(
         (r) => { if (mine === latest.current) { setHints(r.places); setNote(r.places.length ? "" : "No place by that name. Press search to look for a town."); } },
-        (e: Error) => { if (mine === latest.current) { setHints([]); setNote(e.message); } }, // not the last words' results
+        (e: Error) => { if (mine === latest.current) setNote(e.message); },
       );
     }, 250);
     return () => clearTimeout(timer);

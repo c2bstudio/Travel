@@ -5,7 +5,8 @@
   "main": "src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./envelope": "./src/envelope.ts"
+    "./envelope": "./src/envelope.ts",
+    "./signins": "./src/signins.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

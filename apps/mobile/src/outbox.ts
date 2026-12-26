@@ -85,7 +85,8 @@ export const enqueue = (item: Queued, at = generation) => change((s) => {
 export const sent = (item: Queued, at = generation) => change((s) => void (at === generation && (s.queue = s.queue.filter((q) => JSON.stringify(q) !== JSON.stringify(item)))));
 
 /** Another person signing in on this phone must see nothing of the last one. */
-export const claim = (user: string) => change((s) => {
+export const claim = (user: string, wanted: () => boolean = () => true) => change((s) => {
+  if (!wanted()) throw new Error("This sign-in was left"); // asked here, after any wait for the store
   if (s.user === user) return;
   generation++;
   // a store with no owner holds only that notice

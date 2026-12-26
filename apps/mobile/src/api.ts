@@ -1,5 +1,6 @@
 import * as SecureStore from "expo-secure-store";
 import { SealedError } from "@trailmate/shared/envelope";
+import { SignInLeft, signIns } from "@trailmate/shared/signins";
 import { claim, enqueue, holder, recall, refusals, refuse, remember, sent, waiting } from "./outbox";
 import { secureChannel } from "./session";
 
@@ -54,13 +55,12 @@ function parse(text: string): unknown {
   }
 }
 
-// Only the newest sign-in may keep its session: one left behind must not replace whoever signed in after it.
-let signIns = 0;
-export const abandonSignIn = () => void signIns++;
+// one left behind must not replace whoever signed in after it
+const gate = signIns();
+export const abandonSignIn = gate.abandon;
 
 export async function api<T = unknown>(path: string, method = "GET", data?: unknown, at = holder()): Promise<T> {
-  const signIn = path === "/auth/login" || path === "/auth/verify" ? ++signIns : 0;
-  const left = () => { if (signIn !== signIns) throw new ApiError("That sign-in was left before it finished", 401); };
+  const signIn = path === "/auth/login" || path === "/auth/verify" ? gate.begin() : undefined;
   let decided = true;
   let status: number;
   let json: any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -89,10 +89,12 @@ export async function api<T = unknown>(path: string, method = "GET", data?: unkn
     // The store changes hands before the token is kept, so no start of the app can pair one person's
     // session with another's trips. An answer that does not say who it is erases nothing and signs no one in.
     if (typeof json.id !== "string") throw new ApiError("The server needs an update before you can sign in");
-    left();
-    await claim(json.id).catch(() => { throw new ApiError("This phone's storage could not be prepared. Try again"); });
-    left();
-    await SecureStore.setItemAsync(KEY, json.token);
+    const { id, token } = json;
+    await signIn({
+      claim: (wanted) => claim(id, wanted).catch(() => { throw new ApiError("This phone's storage could not be prepared. Try again"); }),
+      keep: () => SecureStore.setItemAsync(KEY, token),
+      drop: () => SecureStore.deleteItemAsync(KEY),
+    }).catch((e) => { throw e instanceof SignInLeft ? new ApiError(e.message, 401) : e; });
   }
   return json as T;
 }

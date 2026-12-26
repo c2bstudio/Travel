@@ -136,3 +136,5 @@ The project `CLAUDE.md` restates the user's global rules (endpoint order, cookie
 - A renamed read address still finds the copy saved under the old one, and a screen copes with the fields that copy lacks.
 - A response with balances or UPI ids is read through a sealed route, also when the screen wants only names.
 - "Zero net" is not "nothing to pay": payments between pairs can remain.
+- A check before an await does not cover it. Ask again inside the step that writes, and store one sign-in at a time.
+- Results of the last search are cleared when the words change, not when the next answer arrives.

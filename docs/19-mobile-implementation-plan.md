@@ -134,6 +134,8 @@ Speed against the targets, security and accessibility review, certificate pinnin
 
 **Done on this computer:** discover under load, 500 searches, 25 at once: median 98 ms, p95 138 ms, against a target of 300 ms (no network in the figure). Dependency audit: 4 moderate advisories in Expo tooling, accepted until the next Expo release.
 
+**Security and accessibility pass:** the app no longer asks for shared storage access, and a release build will not ask to draw over other apps (a debug build still does). Backup is off and plain HTTP is allowed only in debug builds. Buttons and inputs have screen reader labels. To do before release: an upload signing key (builds are signed with the debug key), and the white text on orange (the "You owe" tag) is below the AA contrast target.
+
 **Waiting:** pinning, crash reporting, store listing and rollout need the domain, hosting and Play account. Cold start on a real phone and a screen reader pass are still to do.
 
 ## Needed from you

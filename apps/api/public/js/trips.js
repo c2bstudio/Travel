@@ -181,10 +181,11 @@ export async function tripPage(view, id, tab, mine) {
           const n = t.balances[m.id] ?? 0;
           return h("li", { class: n < 0 ? "text-error" : n > 0 ? "text-success" : "" }, balanceText(n, m.name));
         }))),
-      card(h("h2 font-semibold", {}, "Settle up"), t.transfers.length ? h("ul flex flex-col gap-2", {}, t.transfers.map((x) => {
+      card(h("h2 font-semibold", {}, "Settle up"), t.transfers.length ? h("p text-sm", {}, `${money(t.transfers.reduce((sum, x) => sum + x.amount, 0))} still to pay`) : null, t.transfers.length ? h("ul flex flex-col gap-2", {}, t.transfers.map((x) => {
         const upi = t.members.find((m) => m.id === x.to)?.upi;
         const settlementId = crypto.randomUUID(); // same id on retry, so a double tap records once
-        return h("li flex gap-2 items-center flex-wrap", {}, h("span flex-1", {}, `${who(x.from)} pays ${who(x.to)} ${money(x.amount)}`),
+        return h("li flex gap-2 items-center flex-wrap", {}, h("span flex-1", {}, `${who(x.from)} pays ${who(x.to)} ${money(x.amount)}`,
+          h("ul text-xs opacity-60", {}, (t.breakdown[`${x.from}:${x.to}`] ?? []).map((l) => h("li", {}, `${l.title}: ${l.amount < 0 ? "less " : ""}${money(Math.abs(l.amount))}`)))),
           upi && h("a btn btn-sm btn-outline", { href: `upi://pay?${new URLSearchParams({ pa: upi, am: (x.amount / 100).toFixed(2), cu: "INR", tn: "Trailmate" })}` }, "Pay by UPI"),
           h("button btn btn-sm btn-primary", { type: "button", onclick: (e) => change(e.currentTarget, "/settlements", "POST", { id: settlementId, from: x.from, to: x.to, amount: x.amount }, "Payment recorded") }, "Mark as paid"));
       })) : empty("party-popper", "Everyone is settled", "Nothing to pay right now.")),

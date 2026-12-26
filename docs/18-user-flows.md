@@ -95,7 +95,7 @@ flowchart LR
 5. Trip money shows your position and the bills.
 6. A bill is split equally, by shares, by percent or by exact amounts.
 7. Saved.
-8. Settle up shows the fewest payments and opens the UPI app; the person marks it paid.
+8. Settle up shows each direct payment with its bills and opens the UPI app; the person marks it paid.
 
 | If | Then |
 |---|---|

@@ -35,7 +35,7 @@ export function Settle({ navigation, route }: NativeStackScreenProps<AppRoutes, 
       {trip ? (
         <>
           <Text accessibilityRole="header" style={s.title}>
-            {trip.transfers.length === 0 ? "Everyone is even" : trip.transfers.length === 1 ? "One payment and everyone is even" : `${trip.transfers.length} payments and everyone is even`}
+            {trip.transfers.length === 0 ? "Everyone is even" : `${money(trip.transfers.reduce((sum, t) => sum + t.amount, 0))} still to pay`}
           </Text>
           {error || message ? <Text accessibilityLiveRegion="polite" style={s.message}>{message || error}</Text> : null}
           {trip.transfers.map((t) => {
@@ -47,6 +47,7 @@ export function Settle({ navigation, route }: NativeStackScreenProps<AppRoutes, 
             return (
               <View key={`${t.from}:${t.to}`} style={s.section}>
                 <Text style={s.heading}>{words}</Text>
+                {trip.breakdown?.[`${t.from}:${t.to}`]?.map((l, n) => <Text key={`${l.id}:${n}`} style={s.muted}>{`${l.title}: ${l.amount < 0 ? "less " : ""}${money(Math.abs(l.amount))}`}</Text>)}
                 <Text style={s.muted}>{to?.upi ? `To ${to.upi}` : t.to === trip.me ? "Add your UPI id under People" : `${to?.name ?? "They"} has not added a UPI id`}</Text>
                 {link ? <Button title="Pay with a UPI app" primary onPress={() => void Linking.openURL(link).catch(() => setMessage("No UPI app was found on this phone"))} /> : null}
                 {t.to === trip.me ? <Button title="Send a request" primary onPress={() => void Share.share({ message: `${trip.trip.name}: please pay me ${money(t.amount)}.${to?.upi ? ` My UPI id is ${to.upi}.` : ""}` })} /> : null}
@@ -55,6 +56,8 @@ export function Settle({ navigation, route }: NativeStackScreenProps<AppRoutes, 
             );
           })}
           <Text style={s.muted}>Money moves in your UPI app. Trailmate only records it.</Text>
+          {trip.payments.length ? <Text accessibilityRole="header" style={s.heading}>Paid</Text> : null}
+          {trip.payments.map((p) => <Text key={p.id} style={s.text}>{`${nameOf(trip, p.from)} paid ${p.to === trip.me ? "you" : nameOf(trip, p.to)} ${money(p.amount)}`}</Text>)}
           {/* the lists hold the newest 100 of each: past that the sums would not match the balances */}
           {trip.expenses.length < 100 && trip.payments.length < 100 ? <Text accessibilityRole="header" style={s.heading}>How this adds up</Text> : null}
           {trip.expenses.length < 100 && trip.payments.length < 100 && tally(trip.members.map((m) => m.id), trip.expenses, trip.payments).map((r) => (
@@ -64,7 +67,7 @@ export function Settle({ navigation, route }: NativeStackScreenProps<AppRoutes, 
               <Text style={s.text}>{r.net > 0 ? `Gets ${money(r.net)}` : r.net < 0 ? `Owes ${money(-r.net)}` : "All even"}</Text>
             </View>
           ))}
-          <Text style={s.muted}>Payments are combined, so there are as few as possible. You may pay someone for a bill another person covered.</Text>
+          <Text style={s.muted}>You only pay the people who paid for your share. Bills between the same two people are set off against each other.</Text>
         </>
       ) : null}
     </Page>

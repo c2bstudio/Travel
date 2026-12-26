@@ -9,10 +9,11 @@ pool.on("error", (e) => console.error("idle database connection failed:", e.mess
 export type Db = pg.PoolClient;
 
 /** Runs `fn` in one transaction as the restricted role, so row-level security limits it to this user's rows. */
-export async function asUser<T>(userId: string, fn: (db: Db) => Promise<T>): Promise<T> {
+/** `snapshot` makes every read in `fn` see the database at one moment, for figures worked out from several queries. */
+export async function asUser<T>(userId: string, fn: (db: Db) => Promise<T>, { snapshot = false } = {}): Promise<T> {
   const db = await pool.connect();
   try {
-    await db.query("BEGIN");
+    await db.query(snapshot ? "BEGIN ISOLATION LEVEL REPEATABLE READ" : "BEGIN");
     await db.query("SET LOCAL ROLE trailmate_app");
     await db.query("SELECT set_config('app.user_id', $1, true)", [userId]);
     const out = await fn(db);

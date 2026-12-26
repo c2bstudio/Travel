@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { z } from "zod";
-import { CURRENCIES, proportion, simplifyDebts, splitExpense, SplitError, toBase, type SplitInput } from "@trailmate/shared";
+import { CURRENCIES, directSettlements, proportion, splitExpense, SplitError, toBase, type SplitInput } from "@trailmate/shared";
 import { requireUser, sha256 } from "./auth";
 import { asUser, pool, type Db } from "./db";
 import { body, limit, notFound, Problem, type Env } from "./http";
@@ -73,21 +73,30 @@ async function tripView(tripId: string, userId: string) {
          FROM expenses e WHERE e.trip_id = $1 ORDER BY e.created_at DESC LIMIT 100`, [tripId])).rows;
     const payments = (await db.query(
       `SELECT id, from_member AS "from", to_member AS "to", base_amount_minor AS amount, created_at AS at
-         FROM settlements WHERE trip_id = $1 ORDER BY created_at DESC LIMIT 100`, [tripId])).rows;
+         FROM settlements WHERE trip_id = $1 ORDER BY created_at DESC`, [tripId])).rows.map((p) => ({ ...p, amount: Number(p.amount) }));
+    // every bill and payment counts, not only the newest that are listed
+    // shortcut: worked out on each view; keep running totals per pair once a trip holds thousands of bills
+    const bills = (await db.query(
+      `SELECT e.id, e.title, e.paid_by AS "paidBy", jsonb_object_agg(s.member_id, s.base_share_minor) AS shares
+         FROM expenses e JOIN expense_splits s ON s.expense_id = e.id
+        WHERE e.trip_id = $1 AND e.voided_at IS NULL GROUP BY e.id ORDER BY e.created_at, e.id`, [tripId])).rows;
     const balances = (await db.query<{ member_id: string; net: string }>(
       "SELECT member_id, net_base_minor AS net FROM member_balances WHERE trip_id = $1", [tripId])).rows;
     const net: Record<string, number> = Object.fromEntries(balances.map((b) => [b.member_id, Number(b.net)]));
+    const direct = directSettlements(bills, payments);
     return {
       trip,
       me: me.id,
       members,
       items,
       expenses: expenses.map((e) => ({ ...e, amount: Number(e.amount), originalAmount: Number(e.originalAmount) })),
-      payments: payments.map((p) => ({ ...p, amount: Number(p.amount) })),
+      payments: payments.slice(0, 100),
       balances: net,
-      transfers: simplifyDebts(net),
+      // beside the transfers, not in them: installed apps send a transfer back as it came when it is paid
+      transfers: direct.map(({ from, to, amount }) => ({ from, to, amount })),
+      breakdown: Object.fromEntries(direct.map((t) => [`${t.from}:${t.to}`, t.lines])),
     };
-  });
+  }, { snapshot: true });
 }
 
 export const trips = new Hono<Env>()

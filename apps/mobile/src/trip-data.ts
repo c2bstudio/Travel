@@ -17,6 +17,8 @@ export type TripView = {
   payments: { id: string; from: string; to: string; amount: number }[];
   balances: Record<string, number>;
   transfers: { from: string; to: string; amount: number }[];
+  // the bills and payments behind each transfer, keyed "from:to"; missing in a copy saved by an earlier version
+  breakdown?: Record<string, { id: string; title: string; amount: number; payment: boolean }[]>;
 };
 
 export const money = (minor: number) => formatMinor(minor, "INR");

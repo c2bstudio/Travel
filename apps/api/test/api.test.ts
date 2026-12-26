@@ -468,6 +468,7 @@ describe("api", () => {
     expect([usd.rate, usd.amount]).toEqual(["83.1275", Math.round((usd.originalAmount * 831275) / 10000)]);
     expect(Object.values(now.balances as Record<string, number>).reduce((a, b) => a + b, 0)).toBe(0);
 
+    for (const t of now.transfers) expect(now.breakdown[`${t.from}:${t.to}`].reduce((sum: number, l: { amount: number }) => sum + l.amount, 0)).toBe(t.amount);
     for (const t of now.transfers) {
       expect((await call(`/trips/${tripId}/settlements`, own.cookie, "POST", { id: randomUUID(), ...t })).status).toBe(201);
     }

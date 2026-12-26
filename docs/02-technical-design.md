@@ -126,16 +126,7 @@ See `04-expense-flow.html`.
 
 **Balances:** `net(member) = paid − owed + settlements_sent − settlements_received`, in base currency.
 
-**Fewest transfers (greedy):**
-```
-creditors = members with net > 0, sorted desc
-debtors   = members with net < 0, sorted by |net| desc
-while both non-empty:
-    pay = min(creditor.net, -debtor.net)
-    emit transfer(debtor -> creditor, pay)
-    reduce both; drop any that reach 0
-```
-This produces at most n−1 transfers. It is not always the true minimum, which is NP-hard in general; it is the standard practical answer.
+**Direct payments (`directSettlements`):** for every bill that is not voided, each person in the split owes their share to whoever paid. A recorded payment counts the other way. The amounts are added up per pair of people only, so a debt is never moved to a third person. There are at most n(n−1)/2 payments, and for each person they add up to the balance above. Each payment carries the bills and payments it is made of.
 
 **Settle up:** the app builds a UPI deep link (`upi://pay?pa=<upi_id>&am=<amount>&cu=INR&tn=Trailmate`) and opens the user's payment app. The user confirms there; the app never handles money. After paying, the payer taps "mark as paid", which writes a settlement row.
 

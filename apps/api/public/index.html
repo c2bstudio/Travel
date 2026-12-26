@@ -1,132 +1,39 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="trailmate">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Trailmate demo</title>
+  <title>Trailmate</title>
   <link rel="stylesheet" href="/vendor/maplibre-gl.css">
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/app.css">
 </head>
-<body>
-  <header>
-    <h1>Trailmate</h1>
-    <nav>
-      <button type="button" data-view="discover" aria-pressed="true">Discover</button>
-      <button type="button" data-view="trips" aria-pressed="false">Trips</button>
-    </nav>
-  </header>
-  <p id="message" role="status" aria-live="polite"></p>
-
-  <main id="discover">
-    <section class="panel">
-      <form id="search">
-        <label>Looking for
-          <select name="category">
-            <option value="attraction">Attractions</option>
-            <option value="restaurant">Restaurants</option>
-            <option value="stay">Stays</option>
-            <option value="cottage">Cottages</option>
-            <option value="viewpoint">Viewpoints</option>
-            <option value="petrol">Petrol</option>
-            <option value="ev_charging">EV charging</option>
-            <option value="hospital">Hospitals</option>
-            <option value="pharmacy">Pharmacies</option>
-            <option value="atm">ATMs</option>
-          </select>
-        </label>
-        <label>Within
-          <select name="radius">
-            <option value="2000">2 km</option>
-            <option value="10000" selected>10 km</option>
-            <option value="30000">30 km</option>
-          </select>
-        </label>
-        <label>Name contains <input name="q" maxlength="60"></label>
-        <button type="submit">Search around map centre</button>
-      </form>
-      <ol id="results"></ol>
-    </section>
-    <div id="map" role="region" aria-label="Map of results"></div>
-  </main>
-
-  <main id="trips" hidden>
-    <section class="panel" id="signed-out">
-      <form id="auth" novalidate>
-        <h2 id="auth-title">Sign in</h2>
-        <p id="auth-intro" hidden></p>
-        <div class="field" data-field="name"><label for="f-name">Your name</label>
-          <input id="f-name" name="name" maxlength="60" autocomplete="name"><small class="error" id="e-name"></small></div>
-        <div class="field" data-field="email"><label for="f-email">Email</label>
-          <input id="f-email" name="email" type="email" maxlength="254" autocomplete="email"><small class="error" id="e-email"></small></div>
-        <div class="field" data-field="password"><label for="f-password">Password</label>
-          <div class="with-button"><input id="f-password" name="password" type="password" maxlength="200" autocomplete="current-password">
-            <button type="button" id="reveal" aria-controls="f-password" aria-pressed="false">Show</button></div>
-          <small class="error" id="e-password"></small>
-          <div id="strength" hidden><span class="bar" aria-hidden="true"><i></i><i></i><i></i></span><span id="strength-text" aria-live="polite"></span>
-            <small>8 or more characters. A few unrelated words make a strong one.</small></div></div>
-        <button type="submit" id="auth-submit">Sign in</button>
-        <div class="links">
-          <button type="button" class="link" data-mode="signup">Create an account</button>
-          <button type="button" class="link" data-mode="forgot">Forgot password?</button>
-          <button type="button" class="link" data-mode="signin">Back to sign in</button>
-        </div>
-      </form>
-    </section>
-    <div id="signed-in" hidden>
-      <section class="panel">
-        <p>Signed in as <strong id="who"></strong> <button type="button" id="logout">Sign out</button></p>
-        <h2>Your trips</h2>
-        <ul id="trip-list"></ul>
-        <form id="new-trip">
-          <label>Trip name <input name="name" maxlength="120" required></label>
-          <button type="submit">Create trip</button>
-        </form>
-        <form id="join">
-          <label>Invite code <input name="token" maxlength="100" required></label>
-          <button type="submit">Join trip</button>
-        </form>
-      </section>
-      <section class="panel" id="trip" hidden>
-        <h2 id="trip-name"></h2>
-        <h3>People</h3>
-        <ul id="members"></ul>
-        <button type="button" id="invite">Make invite code</button>
-        <output id="invite-code"></output>
-        <form id="guest">
-          <label>Add someone without an account <input name="displayName" maxlength="60" required></label>
-          <button type="submit">Add</button>
-        </form>
-        <h3>Plan</h3>
-        <ul id="items"></ul>
-        <h3>Add an expense</h3>
-        <form id="expense">
-          <label>For <input name="title" maxlength="120" required></label>
-          <label>Amount <input name="amount" inputmode="decimal" required></label>
-          <label>Paid by <select name="paidBy"></select></label>
-          <label>Split
-            <select name="mode">
-              <option value="equal">Equally</option>
-              <option value="shares">By shares</option>
-              <option value="percent">By percent</option>
-              <option value="exact">By exact amounts</option>
-            </select>
-          </label>
-          <fieldset><legend>Between</legend><div id="split-people"></div></fieldset>
-          <button type="submit">Save expense</button>
-        </form>
-        <h3>Expenses</h3>
-        <ul id="expenses"></ul>
-        <h3>Balances</h3>
-        <ul id="balances"></ul>
-        <h3>Settle up</h3>
-        <ul id="transfers"></ul>
-        <form id="upi">
-          <label>Your UPI id (to be paid) <input name="upi" maxlength="100" placeholder="name@bank" required></label>
-          <button type="submit">Save</button>
-        </form>
-      </section>
+<body class="bg-base-200 text-base-content min-h-dvh">
+  <div id="shell" class="lg:grid lg:grid-cols-[5.5rem_1fr] min-h-dvh">
+    <aside id="sidebar" class="hidden lg:flex flex-col items-center gap-4 bg-base-100 border-r border-base-300 py-4 px-1 sticky top-0 h-dvh">
+      <a href="#/home" class="flex flex-col items-center text-primary text-xs font-bold"><svg class="icon !w-7 !h-7"><use href="/icons.svg#compass"/></svg>Trailmate</a>
+      <nav aria-label="Main"><ul class="menu w-full p-0 gap-1" id="side-menu"></ul></nav>
+      <div class="mt-auto text-[11px] text-center opacity-60 break-words w-full" id="side-user"></div>
+    </aside>
+    <div class="min-w-0 flex flex-col">
+      <header id="topbar" class="lg:hidden navbar bg-base-100 border-b border-base-300 text-primary min-h-14 px-4 justify-between">
+        <a href="#/home" class="flex items-center gap-2 font-bold"><svg class="icon"><use href="/icons.svg#compass"/></svg>Trailmate</a>
+      </header>
+      <main id="view" tabindex="-1" class="flex-1 min-w-0 pb-20 lg:pb-0"></main>
+      <section id="explore" hidden aria-label="Explore map" class="relative h-[calc(100dvh-7.5rem)] lg:h-dvh"></section>
     </div>
-  </main>
-  <script type="module" src="/app.js"></script>
+  </div>
+  <nav id="dock" aria-label="Main" class="dock lg:hidden z-30"></nav>
+  <div id="toasts" class="toast toast-top toast-center z-50" role="status" aria-live="polite"></div>
+  <dialog id="ask" class="modal modal-bottom sm:modal-middle" aria-labelledby="ask-title" aria-describedby="ask-text">
+    <div class="modal-box">
+      <h2 id="ask-title" class="text-lg font-bold"></h2>
+      <p id="ask-text" class="py-3"></p>
+      <form method="dialog" class="modal-action">
+        <button class="btn" value="no">Cancel</button>
+        <button class="btn btn-error" value="yes" id="ask-yes">Yes</button>
+      </form>
+    </div>
+  </dialog>
+  <script type="module" src="/js/main.js"></script>
 </body>
 </html>

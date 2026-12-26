@@ -1,4 +1,5 @@
 import * as SecureStore from "expo-secure-store";
+import { enqueue, recall, remember, sent, waiting } from "./outbox";
 
 // The emulator reaches the dev API through `adb reverse tcp:8787 tcp:8787`.
 const BASE = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8787";
@@ -41,4 +42,50 @@ export async function api<T = unknown>(path: string, method = "GET", data?: unkn
   // only sign-in answers carry a session; an invite answer also has a `token` and must not replace it
   if (path === "/auth/login" || path === "/auth/verify") await SecureStore.setItemAsync(KEY, json.token);
   return json as T;
+}
+
+/** A read that falls back to the last copy when there is no connection. */
+export async function cached<T>(path: string): Promise<{ data: T; offline: boolean }> {
+  try {
+    const data = await api<T>(path);
+    await remember(path, data).catch(() => {}); // no room for a copy is no reason to hide what arrived
+    return { data, offline: false };
+  } catch (e) {
+    const copy = e instanceof ApiError && e.status === 0 ? await recall<T>(path) : undefined;
+    if (copy === undefined) throw e;
+    return { data: copy, offline: true };
+  }
+}
+
+/** Sends now, or keeps it for later when there is no connection. Only for writes that carry their own id. */
+export async function send(path: string, data: unknown, label: string): Promise<"sent" | "kept"> {
+  try {
+    await api(path, "POST", data);
+    return "sent";
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status !== 0) throw e;
+    await enqueue({ path, data, label });
+    return "kept";
+  }
+}
+
+let flushing: Promise<string> | undefined;
+/** Sends what is waiting, oldest first. Returns a message about anything the server refused. */
+export function flush(): Promise<string> {
+  flushing ??= (async () => {
+    const refused: string[] = [];
+    for (const item of await waiting()) {
+      try {
+        await api(item.path, "POST", item.data);
+      } catch (e) {
+        const status = e instanceof ApiError ? e.status : 0;
+        // no connection, signed out, busy or a server fault: keep it for the next try
+        if (status === 0 || status === 401 || status === 429 || status >= 500) break;
+        refused.push(item.label);
+      }
+      await sent(item);
+    }
+    return refused.length ? `Not saved, please enter again: ${refused.join(", ")}` : "";
+  })().finally(() => (flushing = undefined));
+  return flushing;
 }

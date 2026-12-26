@@ -20,6 +20,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
+      - run: npm run build:css -w @trailmate/api
       - run: npm run test
       - run: npm run audit:deps
       - run: npm run scan:secrets

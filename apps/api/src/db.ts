@@ -25,3 +25,19 @@ export async function asUser<T>(userId: string, fn: (db: Db) => Promise<T>): Pro
     db.release();
   }
 }
+
+/** Runs `fn` in one transaction on the service connection, which row-level security does not limit. */
+export async function inTransaction<T>(fn: (db: Db) => Promise<T>): Promise<T> {
+  const db = await pool.connect();
+  try {
+    await db.query("BEGIN");
+    const out = await fn(db);
+    await db.query("COMMIT");
+    return out;
+  } catch (e) {
+    await db.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    db.release();
+  }
+}

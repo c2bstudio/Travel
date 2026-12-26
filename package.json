@@ -17,6 +17,8 @@
     "test:db": "node scripts/db-test.mjs",
     "test:api": "node scripts/db.mjs test",
     "db:up": "node scripts/db.mjs dev",
+    "drill:restore": "node scripts/restore-drill.mjs",
+    "load:test": "npm -w @trailmate/api run load",
     "import:osm": "npm -w @trailmate/api run import:osm",
     "dev": "npm -w @trailmate/api run dev"
   },

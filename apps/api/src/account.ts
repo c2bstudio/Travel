@@ -1,0 +1,95 @@
+import { Hono } from "hono";
+import { deleteCookie } from "hono/cookie";
+import { z } from "zod";
+import { passwordProblem } from "../public/password.js";
+import { COOKIE, hashPassword, requireUser, sessionToken, sha256, verifyPassword } from "./auth";
+import { inTransaction, pool } from "./db";
+import { body, limit, Problem, type Env } from "./http";
+
+const secret = z.string().min(1).max(200);
+
+/** The signed-in person's row, after checking the password they typed again. */
+export async function confirm(userId: string, password: string) {
+  limit(`reauth:${userId}`, 5, 5 * 60_000);
+  const found = await pool.query<{ email: string; name: string; password_hash: string }>(
+    "SELECT u.email, u.name, p.password_hash FROM users u JOIN user_credentials p ON p.user_id = u.id WHERE u.id = $1",
+    [userId],
+  );
+  const me = found.rows[0];
+  // 403, not 401: a mistyped password must not look like a lost session
+  if (!me || !(await verifyPassword(password, me.password_hash))) throw new Problem(403, "Your current password is incorrect");
+  return me;
+}
+
+export const account = new Hono<Env>()
+  .use(requireUser)
+  .post("/password", async (c) => {
+    const input = await body(c, z.strictObject({ current: secret, password: secret }));
+    const userId = c.get("userId");
+    const me = await confirm(userId, input.current);
+    const why = passwordProblem(input.password, me.email, me.name);
+    if (why) throw new Problem(400, why);
+    const hash = await hashPassword(input.password);
+    // all or nothing: a new password with old sessions still alive would be worse than no change
+    await inTransaction(async (db) => {
+      await db.query("UPDATE user_credentials SET password_hash = $2 WHERE user_id = $1", [userId, hash]);
+      // every other device signs in again; a pending reset link stops working
+      await db.query("DELETE FROM sessions WHERE user_id = $1 AND id_hash <> $2", [userId, sha256(sessionToken(c)!)]);
+      await db.query("DELETE FROM email_tokens WHERE user_id = $1", [userId]);
+    });
+    return c.body(null, 204);
+  })
+  .post("/sign-out-everywhere", async (c) => {
+    await pool.query("DELETE FROM sessions WHERE user_id = $1", [c.get("userId")]);
+    deleteCookie(c, COOKIE, { path: "/", secure: true });
+    return c.body(null, 204);
+  })
+  // Everything kept about the person, in one file they can keep. Other people's details are left out.
+  .get("/export", async (c) => {
+    const userId = c.get("userId");
+    limit(`export:${userId}`, 5, 60 * 60_000);
+    const rows = async (sql: string) => (await pool.query(sql, [userId])).rows;
+    const out = {
+      exportedAt: new Date().toISOString(),
+      account: (await rows("SELECT name, email, home_currency, created_at, terms_accepted_at FROM users WHERE id = $1"))[0],
+      preferences: (await rows("SELECT traveller, interests, budget, transport FROM user_preferences WHERE user_id = $1"))[0] ?? null,
+      savedPlaces: await rows("SELECT p.name, p.category, s.created_at FROM saved_places s JOIN places p ON p.id = s.place_id WHERE s.user_id = $1"),
+      reviews: await rows("SELECT p.name AS place, r.rating, r.body, r.created_at FROM reviews r JOIN places p ON p.id = r.place_id WHERE r.user_id = $1"),
+      reports: await rows("SELECT review_id, reason, created_at FROM review_reports WHERE user_id = $1"),
+      trips: await rows("SELECT t.name, m.role, m.display_name, m.upi_id, m.joined_at FROM trip_members m JOIN trips t ON t.id = m.trip_id WHERE m.user_id = $1"),
+      passkeys: await rows("SELECT name, created_at, last_used_at FROM passkeys WHERE user_id = $1"),
+      plans: await rows("SELECT t.name AS trip, p.name AS place, i.day_index + 1 AS day, i.visit_time, i.note FROM trip_items i JOIN trip_members m ON m.trip_id = i.trip_id AND m.user_id = $1 JOIN trips t ON t.id = i.trip_id JOIN places p ON p.id = i.place_id"),
+      expensesPaid: await rows("SELECT t.name AS trip, e.title, e.base_amount_minor, e.created_at FROM expenses e JOIN trip_members m ON m.id = e.paid_by JOIN trips t ON t.id = e.trip_id WHERE m.user_id = $1"),
+      expenseShares: await rows("SELECT t.name AS trip, e.title, s.base_share_minor FROM expense_splits s JOIN trip_members m ON m.id = s.member_id JOIN expenses e ON e.id = s.expense_id JOIN trips t ON t.id = e.trip_id WHERE m.user_id = $1"),
+    };
+    c.header("content-disposition", 'attachment; filename="trailmate-my-data.json"');
+    c.header("cache-control", "no-store");
+    return c.json(out);
+  })
+  // Erases the person. Shared bills stay, because other people's balances depend on them.
+  .post("/delete", async (c) => {
+    const input = await body(c, z.strictObject({ password: secret }));
+    const userId = c.get("userId");
+    await confirm(userId, input.password);
+    await inTransaction(async (db) => {
+      // join_trip locks the trip row too, so nobody can join between choosing an heir and deleting
+      await db.query("SELECT id FROM trips WHERE owner_id = $1 FOR UPDATE", [userId]);
+      // a trip with another account holder passes to the one who joined first; otherwise it goes
+      await db.query(
+        `WITH heir AS (
+           SELECT DISTINCT ON (t.id) t.id AS trip_id, m.id AS member_id, m.user_id
+             FROM trips t JOIN trip_members m ON m.trip_id = t.id AND m.user_id IS NOT NULL AND m.user_id <> $1
+            WHERE t.owner_id = $1 ORDER BY t.id, m.joined_at, m.id
+         ), promoted AS (
+           UPDATE trip_members m SET role = 'owner' FROM heir WHERE m.id = heir.member_id
+         )
+         UPDATE trips t SET owner_id = heir.user_id, invite_hash = NULL, invite_expires = NULL FROM heir WHERE t.id = heir.trip_id`,
+        [userId],
+      );
+      await db.query("DELETE FROM trips WHERE owner_id = $1", [userId]);
+      await db.query("UPDATE trip_members SET display_name = 'Former member', upi_id = NULL, role = 'member' WHERE user_id = $1", [userId]);
+      await db.query("DELETE FROM users WHERE id = $1", [userId]);
+    });
+    deleteCookie(c, COOKIE, { path: "/", secure: true });
+    return c.body(null, 204);
+  });

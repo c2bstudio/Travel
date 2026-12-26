@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from "react-native";
 
-export const colors = { ink: "#1d2433", muted: "#556070", line: "#c9ced8", accent: "#a63d14", page: "#f6f7f9" };
+export const colors = { ink: "#18261d", muted: "#55655b", line: "#c9d6cb", accent: "#1f6f46", page: "#f1f4ef" };
 
 export function Button({ title, onPress, primary, selected, disabled, label }: {
   title: string; onPress: () => void; primary?: boolean; selected?: boolean; disabled?: boolean; label?: string;

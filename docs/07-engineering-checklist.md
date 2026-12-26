@@ -49,6 +49,9 @@ Never pipe a gate into `tail` before `&&`: the pipe hides the failure.
 
 | Create a session only if the checked password is still current (lock the credential row), so a reset cannot be overtaken | API test |
 
+| A rule that overrides a map library class keeps `position: relative` on its container; check a phone-sized screen | browser check |
+| Never mark a place open or closed from text the parser does not fully understand | `hours.test.ts` |
+
 ## Design and docs
 
 - Specs are deterministic: say what happens when an input is missing (payer not in the split), when it is large, and in what order. Test with a property test.
@@ -69,3 +72,14 @@ Never pipe a gate into `tail` before `&&`: the pipe hides the failure.
 ## Global rules cross-reference
 
 The project `CLAUDE.md` restates the user's global rules (endpoint order, cookies and tokens, encryption, code quality, pre-push gate, CodeRabbit free-only). If a global rule changes, change it there first, then here.
+
+## Web screens
+- What comes from a slow outside service is stored in the database and sent with the list; a memory cache is lost at every restart, and one request per card is an N+1.
+- Tailwind only generates class names it can read as separate words: in `h()` specs separate classes with spaces, never dots.
+- A library's plain CSS beats Tailwind utilities (they sit in a cascade layer). Size a map or widget container with properties the library does not set, and check its measured height in the browser.
+- Database changes go in `db/migrations` as files that are safe to run again; `schema.sql` alone never reaches an existing database.
+- A custom daisyUI theme needs `--border`, `--size-field` and `--size-selector`, or fields have no border. Look at a screenshot of a form after theme changes.
+- Windows refuses paths over 260 characters: the Android build needs the `short-native-paths` plugin. Keep it.
+- Offline paths must be tried by restarting the app with no connection straight after signing in, and after signing out and in. Both found data that was never stored or was wiped.
+- `npm run dev` does not apply migrations: after adding one, run `npm run db:up` before testing in the browser (tests build their own database, so they pass either way).
+- A free outside service can be overloaded or move its files to a new host: keep a second source, do not cache failures, and try the real call once before trusting a mocked test.

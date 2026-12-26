@@ -14,10 +14,13 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "in.c2bstudio.trailmate"
+      "package": "in.c2bstudio.trailmate",
+      "allowBackup": false
     },
     "plugins": [
-      "expo-secure-store"
+      "expo-secure-store",
+      "@maplibre/maplibre-react-native",
+      "./plugins/short-native-paths"
     ]
   }
 }

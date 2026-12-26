@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ScrollView, Text } from "react-native";
-import { api } from "./api";
+import { api, cached, flush } from "./api";
 import { Button, Field, s, Section, useAction } from "./ui";
 
 type Summary = { id: string; name: string };
@@ -9,9 +9,15 @@ export function TripList({ myName, onOpen }: { myName: string; onOpen: (id: stri
   const [trips, setTrips] = useState<Summary[]>();
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
-  const { busy, message, run } = useAction();
+  const { busy, message, setMessage, run } = useAction();
 
-  const load = useCallback(async () => setTrips((await api<{ trips: Summary[] }>("/trips")).trips), []);
+  const load = useCallback(async () => {
+    const refused = await flush();
+    const got = await cached<{ trips: Summary[] }>("/trips");
+    setTrips(got.data.trips);
+    if (got.offline) setMessage("No connection. Showing your saved trips.");
+    else if (refused) setMessage(refused);
+  }, [setMessage]);
   useEffect(() => { run(load); }, [load]);
 
   return (
@@ -21,7 +27,7 @@ export function TripList({ myName, onOpen }: { myName: string; onOpen: (id: stri
         {trips === undefined ? <Text style={s.muted}>{busy ? "Loading…" : "Not loaded"}</Text> : null}
         {trips?.length === 0 ? <Text style={s.muted}>No trips yet</Text> : null}
         {trips?.map((t) => <Button key={t.id} title={t.name} onPress={() => onOpen(t.id)} />)}
-        {trips === undefined && !busy ? <Button title="Try again" onPress={() => run(load)} /> : null}
+        {busy ? null : <Button title={trips === undefined ? "Try again" : "Refresh"} onPress={() => run(load)} />}
       </Section>
       <Section title="New trip">
         <Field label="Trip name" value={name} onChangeText={setName} autoCapitalize="sentences" />

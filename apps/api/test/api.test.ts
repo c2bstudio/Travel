@@ -1,10 +1,11 @@
 import { passwordProblem, passwordStrength } from "../public/password.js";
-import { randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/app";
 import { pool } from "../src/db";
 import { mail } from "../src/mail";
 import { resetLimits } from "../src/http";
+import { purge } from "../src/retention";
 
 const ORIGIN = "http://localhost:8787";
 
@@ -25,11 +26,42 @@ const tokenOf = (url: string) => new URL(url).searchParams.get("verify")!;
 
 async function user(name: string) {
   const email = `${randomUUID()}@example.com`;
-  expect((await call("/auth/signup", "", "POST", { email, password: PASSWORD, name })).status).toBe(202);
+  expect((await call("/auth/signup", "", "POST", { email, password: PASSWORD, name, accept: true })).status).toBe(202);
   const res = await call("/auth/verify", "", "POST", { token: tokenOf(link), password: PASSWORD });
   expect(res.status).toBe(200);
   return { cookie: res.cookie, email, headers: res.headers };
 }
+
+/** Stands in for a phone's fingerprint reader: the same bytes a real one sends, signed with a real key. */
+function fakeDevice() {
+  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const id = randomBytes(32);
+  const hash = (data: Buffer | string) => createHash("sha256").update(data).digest();
+  const url = (data: Buffer) => data.toString("base64url");
+  const client = (type: string, challenge: string) => Buffer.from(JSON.stringify({ type, challenge, origin: ORIGIN }));
+  const head = (flags: number, count: number) => Buffer.concat([hash("localhost"), Buffer.from([flags, 0, 0, 0, count])]);
+  const base = { id: url(id), rawId: url(id), type: "public-key", clientExtensionResults: {} };
+  return {
+    id: url(id),
+    create(challenge: string) {
+      const jwk = publicKey.export({ format: "jwk" });
+      const x = Buffer.from(jwk.x!, "base64url");
+      const y = Buffer.from(jwk.y!, "base64url");
+      const key = Buffer.concat([Buffer.from("a5010203262001215820", "hex"), x, Buffer.from("225820", "hex"), y]);
+      const data = Buffer.concat([head(0x45, 0), Buffer.alloc(16), Buffer.from([0, id.length]), id, key]);
+      const attestation = Buffer.concat([Buffer.from("a363666d74646e6f6e656761747453746d74a068617574684461746158", "hex"), Buffer.from([data.length]), data]);
+      return { ...base, response: { clientDataJSON: url(client("webauthn.create", challenge)), attestationObject: url(attestation) } };
+    },
+    get(challenge: string, count = 1) {
+      const clientData = client("webauthn.get", challenge);
+      const data = head(0x05, count);
+      const signature = sign("sha256", Buffer.concat([data, hash(clientData)]), privateKey);
+      return { ...base, response: { clientDataJSON: url(clientData), authenticatorData: url(data), signature: url(signature) } };
+    },
+  };
+}
+
+const cookies = (res: { headers: Headers }, name: string) => res.headers.getSetCookie().map((c) => c.split(";")[0]!).find((c) => c.startsWith(`${name}=`) && !c.endsWith("="));
 
 afterAll(() => pool.end());
 beforeEach(() => resetLimits());
@@ -56,12 +88,12 @@ describe("api", () => {
   it("does not reveal or take over registered accounts", async () => {
     const taken = await user("D");
     link = "";
-    const again = await call("/auth/signup", "", "POST", { email: taken.email, password: "another password", name: "E" });
+    const again = await call("/auth/signup", "", "POST", { email: taken.email, password: "another password", name: "E", accept: true });
     expect([again.status, link]).toEqual([202, ""]);
     expect((await call("/auth/login", "", "POST", { email: taken.email, password: "another password" })).status).toBe(401);
 
     const email = `${randomUUID()}@example.com`;
-    await call("/auth/signup", "", "POST", { email, password: PASSWORD, name: "F" });
+    await call("/auth/signup", "", "POST", { email, password: PASSWORD, name: "F", accept: true });
     expect((await call("/auth/login", "", "POST", { email, password: PASSWORD })).status).toBe(401);
     expect((await call("/auth/verify", "", "POST", { token: tokenOf(link), password: "not the password" })).status).toBe(401);
   });
@@ -170,6 +202,356 @@ describe("api", () => {
       reset.release();
     }
     expect((await pool.query("SELECT 1 FROM sessions WHERE user_id = $1", [id])).rowCount).toBe(0);
+  });
+
+  it("filters and pages places", async () => {
+    const add = (osm: number, name: string, tags: object) =>
+      pool.query(
+        `INSERT INTO places (osm_id, osm_type, category, name, geom, tags)
+         VALUES ($1, 'n', 'restaurant', $2, ST_SetSRID(ST_MakePoint(80.0, 13.0), 4326)::geography, $3) ON CONFLICT DO NOTHING`,
+        [osm, name, JSON.stringify(tags)],
+      );
+    await add(901, "Always Veg", { opening_hours: "24/7", "diet:vegetarian": "only", phone: "+91 832 222 1111" });
+    await add(902, "Never Open", { opening_hours: "off", phone: "<script>alert(1)</script>" });
+    await add(903, "No Details", { cuisine: "non-vegetarian", phone: "------" });
+    const get = async (extra: string) => (await call(`/discover?lat=13&lng=80&radius=1000&category=restaurant${extra}`)).json;
+    const names = (r: Awaited<ReturnType<typeof get>>) => (r.places as { name: string }[]).map((p) => p.name).sort();
+
+    expect(names(await get(""))).toEqual(["Always Veg", "Never Open", "No Details"]);
+    expect(names(await get("&open_now=1"))).toEqual(["Always Veg"]);
+    expect(names(await get("&open_24h=1"))).toEqual(["Always Veg"]);
+    expect(names(await get("&veg=1"))).toEqual(["Always Veg"]);
+    const all = await get("");
+    expect(all.places.find((p: { name: string }) => p.name === "Never Open").phone).toBeNull();
+
+    expect(all.places.find((p: { name: string }) => p.name === "No Details")).toMatchObject({ vegetarian: false, phone: null });
+
+    // an open place farther away than 500 closed ones must still be found
+    await pool.query(
+      `INSERT INTO places (osm_id, osm_type, category, name, geom, tags)
+       SELECT 10000 + g, 'n', 'atm', 'Shut ' || g, ST_SetSRID(ST_MakePoint(81.0, 13.0), 4326)::geography, '{"opening_hours":"off"}' FROM generate_series(1, 501) g
+       ON CONFLICT DO NOTHING`,
+    );
+    await pool.query(
+      `INSERT INTO places (osm_id, osm_type, category, name, geom, tags)
+       VALUES (20000, 'n', 'atm', 'Far But Open', ST_SetSRID(ST_MakePoint(81.01, 13.0), 4326)::geography, '{"opening_hours":"24/7"}') ON CONFLICT DO NOTHING`,
+    );
+    const open = (await call("/discover?lat=13&lng=81&radius=5000&category=atm&open_now=1")).json;
+    expect([open.total, open.places[0]?.name]).toEqual([1, "Far But Open"]);
+
+    const first = await get("&limit=2");
+    const rest = await get(`&limit=2&offset=${first.nextOffset}`);
+    expect([first.total, first.nextOffset, rest.nextOffset]).toEqual([3, 2, null]);
+    expect([...names(first), ...names(rest)].sort()).toEqual(names(all));
+    expect((await call("/discover?lat=13&lng=80&category=restaurant&veg=yes")).status).toBe(400);
+  });
+
+  /** A signed-in request with any method, for the routes `call` cannot express. */
+  const send = (cookie: string, method: string, path: string, data?: unknown) =>
+    app.request(`/v1${path}`, { method, headers: { cookie, origin: ORIGIN, ...(data ? { "content-type": "application/json" } : {}) }, body: data ? JSON.stringify(data) : undefined });
+
+  it("changes a password, signs out other devices and signs out everywhere", async () => {
+    const me = await user("P");
+    const login = async (password: string) => call("/auth/login", "", "POST", { email: me.email, password });
+    const other = (await login(PASSWORD)).cookie;
+    const next = "another long passphrase";
+
+    expect((await send(me.cookie, "POST", "/account/password", { current: "not it at all", password: next })).status).toBe(403);
+    const weak = await send(me.cookie, "POST", "/account/password", { current: PASSWORD, password: "password123" });
+    expect([weak.status, ((await weak.json()) as { title: string }).title]).toEqual([400, "That password is too easy to guess"]);
+    const sent = vi.spyOn(mail, "sendReset").mockResolvedValue();
+    await call("/auth/forgot", "", "POST", { email: me.email });
+    const resetLink = new URL(sent.mock.calls[0]![1]).searchParams.get("reset")!;
+    sent.mockRestore();
+    expect((await send(me.cookie, "POST", "/account/password", { current: PASSWORD, password: next })).status).toBe(204);
+    expect([(await send(me.cookie, "GET", "/trips")).status, (await send(other, "GET", "/trips")).status]).toEqual([200, 401]);
+    expect((await login(PASSWORD)).status).toBe(401);
+    expect((await call("/auth/reset", "", "POST", { token: resetLink, password: "yet another long phrase" })).status).toBe(401);
+
+    const second = (await login(next)).cookie;
+    expect((await send(me.cookie, "POST", "/account/sign-out-everywhere", {})).status).toBe(204);
+    expect([(await send(me.cookie, "GET", "/trips")).status, (await send(second, "GET", "/trips")).status]).toEqual([401, 401]);
+  });
+
+  it("lets owners edit trips and members leave, but never drops someone who is in a bill", async () => {
+    const own = await user("O"), friend = await user("F"), outsider = await user("X");
+    const tripId = (await call("/trips", own.cookie, "POST", { name: "Old name", displayName: "Own" })).json.id;
+    const invite = (await (await send(own.cookie, "POST", `/trips/${tripId}/invite`, { minutes: 30 })).json()) as { token: string };
+    expect((await send(own.cookie, "POST", `/trips/${tripId}/invite`, { minutes: 999999 })).status).toBe(400);
+    await call("/join", friend.cookie, "POST", { token: invite.token, displayName: "Fr" });
+    const view = async () => (await call(`/trips/${tripId}`, own.cookie)).json;
+    const members = (await view()).members as { id: string; role: string }[];
+    const ownerId = members.find((m) => m.role === "owner")!.id, friendId = members.find((m) => m.role === "member")!.id;
+
+    await pool.query("INSERT INTO places (osm_id, osm_type, category, name, geom) VALUES (30001, 'n', 'attraction', 'Stop', ST_SetSRID(ST_MakePoint(70, 10), 4326)::geography) ON CONFLICT DO NOTHING");
+    const placeId = (await pool.query<{ id: string }>("SELECT id FROM places WHERE osm_id = 30001")).rows[0]!.id;
+    for (let i = 0; i < 2; i++) expect((await send(friend.cookie, "POST", `/trips/${tripId}/items`, { placeId, day: 0 })).status).toBe(201);
+    const items = async () => (await view()).items as { id: string; day: number }[];
+    const [first, second] = await items();
+    await send(friend.cookie, "PATCH", `/trips/${tripId}/items/${second!.id}`, { move: "up" });
+    expect((await items()).map((i) => i.id)).toEqual([second!.id, first!.id]);
+    await send(friend.cookie, "PATCH", `/trips/${tripId}/items/${second!.id}`, { day: 2 });
+    expect((await items()).map((i) => i.day)).toEqual([0, 2]);
+    expect((await send(friend.cookie, "DELETE", `/trips/${tripId}/items/${first!.id}`)).status).toBe(204);
+
+    const forbidden = [
+      await send(friend.cookie, "PATCH", `/trips/${tripId}`, { name: "Mine" }),
+      await send(friend.cookie, "DELETE", `/trips/${tripId}`),
+      await send(friend.cookie, "DELETE", `/trips/${tripId}/members/${ownerId}`),
+    ];
+    expect(forbidden.map((r) => r.status)).toEqual([403, 403, 403]);
+    expect((await send(own.cookie, "DELETE", `/trips/${tripId}/members/${ownerId}`)).status).toBe(409);
+
+    // every trip route hides the trip from a stranger, and needs a session at all
+    const routes: [string, string, unknown?][] = [
+      ["GET", ""], ["PATCH", "", { name: "x" }], ["DELETE", ""], ["POST", "/invite", {}], ["POST", "/guests", { displayName: "x" }],
+      ["PUT", "/upi", { upi: "ab@cd" }], ["POST", "/items", { placeId, day: 0 }], ["PATCH", `/items/${second!.id}`, { day: 1 }],
+      ["DELETE", `/items/${second!.id}`], ["DELETE", `/members/${friendId}`], ["POST", `/expenses/${randomUUID()}/void`, {}],
+      ["POST", "/settlements", { id: randomUUID(), from: friendId, to: ownerId, amount: 1 }],
+      ["POST", "/expenses", { id: randomUUID(), title: "x", amount: 1, paidBy: ownerId, split: { mode: "equal", members: [ownerId] } }],
+    ];
+    for (const [method, path, data] of routes) {
+      expect((await send(outsider.cookie, method, `/trips/${tripId}${path}`, data)).status, `${method} ${path}`).toBe(404);
+      expect((await send("", method, `/trips/${tripId}${path}`, data)).status, `signed out ${method} ${path}`).toBe(401);
+    }
+
+    expect((await send(own.cookie, "PATCH", `/trips/${tripId}`, { name: "New name" })).status).toBe(204);
+    expect((await view()).trip.name).toBe("New name");
+    await send(own.cookie, "POST", `/trips/${tripId}/expenses`, { id: randomUUID(), title: "Cab", amount: 100, paidBy: ownerId, split: { mode: "equal", members: [ownerId, friendId] } });
+    expect((await send(friend.cookie, "DELETE", `/trips/${tripId}/members/${friendId}`)).status).toBe(409);
+
+    // deleting the owner's account hands the trip to the friend and keeps the bill
+    expect((await send(own.cookie, "POST", "/account/delete", { password: "wrong password here" })).status).toBe(403);
+    expect((await send(own.cookie, "POST", "/account/delete", { password: PASSWORD })).status).toBe(204);
+    expect((await send(own.cookie, "GET", "/trips")).status).toBe(401);
+    const after = (await call(`/trips/${tripId}`, friend.cookie)).json;
+    expect(after.members.map((m: { name: string; role: string }) => [m.name, m.role]).sort()).toEqual([["Former member", "member"], ["Fr", "owner"]]);
+    expect(after.expenses).toHaveLength(1);
+
+    expect((await send(friend.cookie, "DELETE", `/trips/${tripId}`)).status).toBe(204);
+    expect((await send(friend.cookie, "GET", `/trips/${tripId}`)).status).toBe(404);
+  });
+
+  it("keeps a five-person ledger of 30 mixed bills exact, then settles to zero", async () => {
+    const own = await user("L");
+    const tripId = (await call("/trips", own.cookie, "POST", { name: "Ledger", displayName: "A" })).json.id;
+    for (const displayName of ["B", "C", "D", "E"]) await call(`/trips/${tripId}/guests`, own.cookie, "POST", { displayName });
+    const view = async () => (await call(`/trips/${tripId}`, own.cookie)).json;
+    const ids = ((await view()).members as { id: string }[]).map((m) => m.id);
+    const add = (extra: object) => call(`/trips/${tripId}/expenses`, own.cookie, "POST", { id: randomUUID(), title: "Bill", paidBy: ids[0], split: { mode: "equal", members: ids }, ...extra });
+
+    for (let i = 0; i < 30; i++) {
+      const amount = 1001 + i * 137;
+      const split = [
+        { mode: "equal", members: ids.slice(0, 2 + (i % 4)) },
+        { mode: "shares", weights: { [ids[0]!]: 1, [ids[1]!]: 2, [ids[2]!]: 3 } },
+        { mode: "percent", basisPoints: { [ids[1]!]: 3333, [ids[3]!]: 6667 } },
+      ][i % 3]!;
+      const foreign = i % 5 === 0 ? { currency: "USD", rate: "83.1275" } : {};
+      expect((await add({ amount, split, paidBy: ids[i % 5], ...foreign })).status, `bill ${i}`).toBe(201);
+    }
+    expect((await add({ amount: 100, currency: "USD" })).status).toBe(400); // rate missing
+    expect((await add({ amount: 100, rate: "2" })).status).toBe(400); // rupees take no rate
+    expect((await add({ amount: 100, currency: "JPY", rate: "0.55" })).status).toBe(400); // not offered
+
+    let now = await view();
+    await call(`/trips/${tripId}/expenses/${now.expenses[0].id}/void`, own.cookie, "POST", {});
+    now = await view();
+    for (const e of now.expenses as { amount: number; shares: Record<string, number> }[]) {
+      expect(Object.values(e.shares).reduce((a, b) => a + b, 0)).toBe(e.amount);
+    }
+    const usd = (now.expenses as { currency: string; rate: string; originalAmount: number; amount: number }[]).find((e) => e.currency === "USD")!;
+    expect([usd.rate, usd.amount]).toEqual(["83.1275", Math.round((usd.originalAmount * 831275) / 10000)]);
+    expect(Object.values(now.balances as Record<string, number>).reduce((a, b) => a + b, 0)).toBe(0);
+
+    for (const t of now.transfers) {
+      expect((await call(`/trips/${tripId}/settlements`, own.cookie, "POST", { id: randomUUID(), ...t })).status).toBe(201);
+    }
+    const end = await view();
+    expect(end.transfers).toEqual([]);
+    expect(Object.values(end.balances as Record<string, number>).every((n) => n === 0)).toBe(true);
+    expect(end.payments).toHaveLength(now.transfers.length);
+  });
+
+  it("keeps saved places, reviews and preferences to their owner", async () => {
+    const ann = await user("Ann"), bob = await user("Bob");
+    const send = (cookie: string, method: string, path: string, data?: unknown) =>
+      app.request(`/v1${path}`, { method, headers: { cookie, origin: ORIGIN, ...(data ? { "content-type": "application/json" } : {}) }, body: data ? JSON.stringify(data) : undefined });
+    await pool.query(`INSERT INTO places (osm_id, osm_type, category, name, geom, tags) VALUES (40001, 'n', 'restaurant', 'Fish Shack', ST_SetSRID(ST_MakePoint(71, 11), 4326)::geography,
+      '{"website": "javascript:alert(1)", "phone": "call me", "cuisine": "sea_food"}') ON CONFLICT DO NOTHING`);
+    const id = (await pool.query<{ id: string }>("SELECT id FROM places WHERE osm_id = 40001")).rows[0]!.id;
+    const get = async (path: string, cookie = "") => (await send(cookie, "GET", path)).json() as Promise<Record<string, unknown>>;
+
+    expect(await get(`/places/${id}`)).toMatchObject({ name: "Fish Shack", website: null, phone: null, details: [["Cuisine", "sea food"]], reviewCount: 0 });
+    expect(await get("/places/near?lat=11&lng=71&name=fish%20shack")).toEqual({ id });
+    expect((await send("", "GET", `/places/${randomUUID()}`)).status).toBe(404);
+    for (const path of ["/me/preferences", "/me/saved", "/me/summary", `/me/places/${id}`]) expect((await send("", "GET", path)).status, path).toBe(401);
+
+    const prefs = { traveller: "friends", interests: ["restaurant"], budget: "low", transport: "bike" };
+    expect((await send(ann.cookie, "PUT", "/me/preferences", { ...prefs, role: "admin" })).status).toBe(400);
+    expect((await send(ann.cookie, "PUT", "/me/preferences", prefs)).status).toBe(204);
+    expect((await send(ann.cookie, "PUT", `/me/saved/${id}`)).status).toBe(204);
+    expect((await send(ann.cookie, "PUT", `/me/saved/${randomUUID()}`)).status).toBe(400);
+    expect((await send(ann.cookie, "PUT", `/me/places/${id}/review`, { rating: 9 })).status).toBe(400);
+    expect((await send(ann.cookie, "PUT", `/me/places/${id}/review`, { rating: 4, body: "Good fish" })).status).toBe(204);
+    expect((await send(bob.cookie, "PUT", `/me/places/${id}/review`, { rating: 2 })).status).toBe(204);
+    await send(bob.cookie, "DELETE", `/me/places/${id}/review`); // Bob's own only
+
+    expect(await get("/me/preferences", ann.cookie)).toEqual({ preferences: prefs });
+    expect(await get("/me/preferences", bob.cookie)).toEqual({ preferences: null });
+    expect(await get("/me/saved", bob.cookie)).toEqual({ places: [] });
+    expect(await get(`/me/places/${id}`, ann.cookie)).toEqual({ saved: true, review: { rating: 4, body: "Good fish" } });
+    const shown = await get(`/places/${id}`);
+    expect(shown).toMatchObject({ rating: 4, reviewCount: 1, reviews: [{ author: "Ann", rating: 4, body: "Good fish" }] });
+    expect(JSON.stringify(shown)).not.toContain(ann.email);
+    expect(await get("/me/summary", ann.cookie)).toEqual({ saved: 1, trips: [] });
+  });
+
+  it("finds listings and locations, and still answers when the location service fails", async () => {
+    await pool.query("INSERT INTO places (osm_id, osm_type, category, name, geom) VALUES (50001, 'n', 'stay', 'Zyx 100% Lodge', ST_SetSRID(ST_MakePoint(72, 12), 4326)::geography) ON CONFLICT DO NOTHING");
+    const net = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify([{ display_name: "Zyxville, Goa, India", lat: "15.5", lon: "73.8" }])));
+    const find = async (q: string) => (await app.request(`/v1/search?${new URLSearchParams({ q, lat: "12", lng: "72" })}`)).json() as Promise<{ places: { name: string }[]; locations: object[]; locationsUnavailable: boolean }>;
+
+    const first = await find("zyx 100%");
+    expect(first.places.map((p) => p.name)).toEqual(["Zyx 100% Lodge"]);
+    expect(first.locations).toEqual([{ name: "Zyxville", detail: "Goa, India", lat: 15.5, lng: 73.8 }]);
+    await find("ZYX 100%"); // same words: answered from memory
+    expect(net).toHaveBeenCalledTimes(1);
+    expect(String(net.mock.calls[0]![0])).toMatch(/^https:\/\/nominatim\.openstreetmap\.org\/search\?/);
+
+    resetLimits();
+    net.mockRejectedValue(new Error("offline"));
+    expect(await find("zyx")).toMatchObject({ places: [{ name: "Zyx 100% Lodge" }], locations: [], locationsUnavailable: true });
+    net.mockRestore();
+    expect((await app.request("/v1/search?q=z&lat=0&lng=0")).status).toBe(400);
+  });
+
+  it("lists well reviewed places first, poorly reviewed last, and suggests names while typing", async () => {
+    for (const [n, name] of [[60001, "Qrs Near Poor"], [60002, "Qrs Middle Unrated"], [60003, "Qrs Far Good"]] as const) {
+      await pool.query("INSERT INTO places (osm_id, osm_type, category, name, geom) VALUES ($1, 'n', 'viewpoint', $2, ST_SetSRID(ST_MakePoint(73 + ($1::bigint - 60000) * 0.01, 13), 4326)::geography) ON CONFLICT DO NOTHING", [n, name]);
+    }
+    const critic = await user("Critic");
+    const rate = async (osm: number, rating: number) => {
+      const id = (await pool.query<{ id: string }>("SELECT id FROM places WHERE osm_id = $1", [osm])).rows[0]!.id;
+      await pool.query("INSERT INTO reviews (place_id, user_id, rating) SELECT $1, id, $3 FROM users WHERE email = $2", [id, critic.email, rating]);
+    };
+    await rate(60001, 1);
+    await rate(60003, 5);
+    const list = (await (await app.request("/v1/discover?lat=13&lng=73&category=viewpoint")).json()) as { places: { name: string; rating: number | null }[] };
+    expect(list.places.map((p) => [p.name, p.rating])).toEqual([["Qrs Far Good", 5], ["Qrs Middle Unrated", null], ["Qrs Near Poor", 1]]);
+
+    const net = vi.spyOn(globalThis, "fetch");
+    const hints = (await (await app.request("/v1/suggest?q=qrs%20m&lat=13&lng=73")).json()) as { places: { name: string }[] };
+    expect(hints.places.map((p) => p.name)).toEqual(["Qrs Middle Unrated"]);
+    expect(net).not.toHaveBeenCalled(); // typing must never reach the location service
+    net.mockRestore();
+  });
+
+  it("filters by opening and listed details, sorts by distance, and keeps a stop's time", async () => {
+    for (const [n, name, tags] of [[61001, "Fil Always", { opening_hours: "24/7", wheelchair: "yes" }], [61002, "Fil Plain", {}]] as const) {
+      await pool.query("INSERT INTO places (osm_id, osm_type, category, name, geom, tags) VALUES ($1, 'n', 'viewpoint', $2, ST_SetSRID(ST_MakePoint(73 + ($1::bigint - 61000) * 0.01, 14), 4326)::geography, $3) ON CONFLICT DO NOTHING", [n, name, JSON.stringify(tags)]);
+    }
+    const names = async (extra: string) => ((await (await app.request(`/v1/discover?lat=14&lng=73.02&category=viewpoint&${extra}`)).json()) as { places: { id: string; name: string }[] }).places.map((p) => p.name);
+    expect(await names("wheelchair=1")).toEqual(["Fil Always"]);
+    expect(await names("open_now=1")).toEqual(["Fil Always"]);
+    expect(await names("closed_now=1")).toEqual([]);
+    expect(await names("sort=nearest")).toEqual(["Fil Plain", "Fil Always"]);
+
+    const planner = await user("Planner");
+    const made = (await (await send(planner.cookie, "POST", "/trips", { name: "Times", displayName: "Planner" })).json()) as { id: string };
+    const placeId = (await pool.query<{ id: string }>("SELECT id FROM places WHERE osm_id = 61001")).rows[0]!.id;
+    await send(planner.cookie, "POST", `/trips/${made.id}/items`, { placeId, day: 0 });
+    const items = async () => ((await (await send(planner.cookie, "GET", `/trips/${made.id}`)).json()) as { items: { id: string; time: string | null; lat: number }[] }).items;
+    const [stop] = await items();
+    expect((await send(planner.cookie, "PATCH", `/trips/${made.id}/items/${stop!.id}`, { time: "25:00" })).status).toBe(400);
+    expect((await send(planner.cookie, "PATCH", `/trips/${made.id}/items/${stop!.id}`, { time: "09:30" })).status).toBe(204);
+    expect((await items())[0]).toMatchObject({ time: "09:30", lat: 14 });
+  });
+
+  it("returns a credited photo and never a link outside Wikimedia", async () => {
+    const made = async (osm: number) => (await pool.query<{ id: string }>(
+      "INSERT INTO places (osm_id, osm_type, category, name, geom) VALUES ($1, 'n', 'viewpoint', 'Pho', ST_SetSRID(ST_MakePoint(73, 15), 4326)::geography) ON CONFLICT (osm_type, osm_id) DO UPDATE SET name = 'Pho' RETURNING id", [osm])).rows[0]!.id;
+    const [id, id2] = [await made(62001), await made(62002)];
+    const reply = (thumburl: string) => new Response(JSON.stringify({ query: { pages: { 1: { imageinfo: [{ mime: "image/jpeg", thumburl, descriptionurl: "https://commons.wikimedia.org/wiki/File:A.jpg", extmetadata: { Artist: { value: "<a href=x>Asha</a>" }, LicenseShortName: { value: "CC BY-SA 4.0" } } }] } } } }));
+    const net = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(reply("https://thumb.wikimedia.org/a.jpg")).mockResolvedValue(reply("https://elsewhere.example/a.jpg"));
+    const good = await (await app.request(`/v1/places/${id}/photo`)).json();
+    expect(good).toEqual({ photo: { src: "https://thumb.wikimedia.org/a.jpg", page: "https://commons.wikimedia.org/wiki/File:A.jpg", credit: "Asha", license: "CC BY-SA 4.0", nearby: true } });
+    expect(await (await app.request(`/v1/places/${id2}/photo`)).json()).toEqual({ photo: null, unavailable: true });
+    // stored: asked again, it answers without going back to Wikimedia
+    net.mockClear();
+    expect(await (await app.request(`/v1/places/${id}/photo`)).json()).toEqual(good);
+    expect(net).not.toHaveBeenCalled();
+    net.mockRestore();
+  });
+
+  it("asks for a sign-in on every route that is not deliberately public", async () => {
+    const open = ["/healthz", "/v1/discover", "/v1/search", "/v1/suggest", "/v1/places/", "/v1/auth/signup", "/v1/auth/verify", "/v1/auth/login", "/v1/auth/forgot", "/v1/auth/reset", "/v1/auth/passkey"];
+    const guarded = app.routes.filter((r) => r.method !== "ALL" && r.path.startsWith("/v1/") && !open.some((o) => r.path.startsWith(o)));
+    expect(guarded.length).toBeGreaterThan(20);
+    for (const route of guarded) {
+      const res = await app.request(route.path.replace(/:\w+/g, randomUUID()), {
+        method: route.method, headers: { origin: ORIGIN, "content-type": "application/json" }, body: route.method === "GET" ? undefined : "{}",
+      });
+      expect(`${route.method} ${route.path} ${res.status}`).toBe(`${route.method} ${route.path} 401`);
+      resetLimits();
+    }
+    expect((await app.request("/healthz")).status).toBe(200);
+  });
+
+  it("needs the terms accepted, exports a person's own data, hides a thrice-reported review and purges old rows", async () => {
+    expect((await call("/auth/signup", "", "POST", { email: `${randomUUID()}@example.com`, password: PASSWORD, name: "No" })).status).toBe(400);
+
+    const author = await user("Writer");
+    const placeId = (await pool.query<{ id: string }>(
+      "INSERT INTO places (osm_id, osm_type, category, name, geom) VALUES (63001, 'n', 'viewpoint', 'Rep', ST_SetSRID(ST_MakePoint(73, 16), 4326)::geography) ON CONFLICT (osm_type, osm_id) DO UPDATE SET name = 'Rep' RETURNING id")).rows[0]!.id;
+    await pool.query("DELETE FROM reviews WHERE place_id = $1", [placeId]);
+    expect((await send(author.cookie, "PUT", `/me/places/${placeId}/review`, { rating: 1, body: "mine" })).status).toBe(204);
+    const shown = async () => ((await (await app.request(`/v1/places/${placeId}`)).json()) as { reviews: { id: string }[] }).reviews;
+    const [review] = await shown();
+    expect((await send(author.cookie, "POST", `/me/reviews/${review!.id}/report`, { reason: "spam" })).status).toBe(404); // not your own
+    for (const name of ["One", "Two", "Three"]) {
+      expect(await shown()).toHaveLength(1);
+      const reporter = await user(name);
+      expect((await send(reporter.cookie, "POST", `/me/reviews/${review!.id}/report`, { reason: "abuse" })).status).toBe(204);
+    }
+    expect(await shown()).toHaveLength(0);
+
+    const file = await send(author.cookie, "GET", "/account/export");
+    expect(file.headers.get("content-disposition")).toContain("attachment");
+    const data = (await file.json()) as { account: { email: string }; reviews: unknown[] };
+    expect([data.account.email, data.reviews.length]).toEqual([author.email, 1]);
+    expect(JSON.stringify(data)).not.toContain("password");
+
+    await pool.query("INSERT INTO users (email, name, created_at) VALUES ($1, 'Old', now() - interval '8 days')", [`${randomUUID()}@example.com`]);
+    expect((await purge()).accounts).toBeGreaterThan(0);
+    expect((await send(author.cookie, "GET", "/auth/me")).status).toBe(200);
+  });
+
+  it("signs in with a passkey, once per challenge, and only while the passkey exists", async () => {
+    const me = await user("Key");
+    const device = fakeDevice();
+    expect((await call("/account/passkeys/options", me.cookie, "POST", { password: "not my password" })).status).toBe(403);
+    const made = await call("/account/passkeys/options", me.cookie, "POST", { password: PASSWORD });
+    const added = await call("/account/passkeys", `${me.cookie}; ${cookies(made, "__Host-wa")}`, "POST", { name: "Phone", response: device.create(made.json.challenge) });
+    expect(added.status).toBe(201);
+
+    const ask = async () => {
+      const res = await call("/auth/passkey/options", "", "POST", {});
+      return { cookie: cookies(res, "__Host-wa")!, challenge: res.json.challenge as string };
+    };
+    const first = await ask();
+    const answer = { response: device.get(first.challenge) };
+    const signedIn = await call("/auth/passkey", first.cookie, "POST", answer);
+    expect([signedIn.status, signedIn.json.name]).toEqual([200, "Key"]);
+    expect((await call("/auth/me", cookies(signedIn, "__Host-sid")!)).status).toBe(200);
+    expect((await call("/auth/passkey", first.cookie, "POST", answer)).status).toBe(401); // the challenge is spent
+
+    const second = await ask();
+    expect((await call("/auth/passkey", second.cookie, "POST", { response: fakeDevice().get(second.challenge) })).status).toBe(401);
+
+    expect((await call(`/account/passkeys/${device.id}`, me.cookie, "DELETE")).status).toBe(204);
+    const third = await ask();
+    expect((await call("/auth/passkey", third.cookie, "POST", { response: device.get(third.challenge, 2) })).status).toBe(401);
   });
 
   it("returns 404 to outsiders on every trip route", async () => {

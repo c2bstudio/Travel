@@ -2,14 +2,15 @@ import { formatMinor, parseMajor } from "@trailmate/shared";
 import * as Crypto from "expo-crypto";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, ScrollView, Text, View } from "react-native";
-import { api, ApiError } from "./api";
+import { api, ApiError, cached, flush, send } from "./api";
+import { waiting, type Queued } from "./outbox";
 import { Button, Field, s, Section, useAction } from "./ui";
 
 type View_ = {
   trip: { id: string; name: string };
   me: string;
   members: { id: string; name: string; role: string }[];
-  items: { id: string; name: string; category: string }[];
+  items: { id: string; name: string; category: string; day: number | null; time: string | null }[];
   expenses: { id: string; title: string; amount: number; paidBy: string; voided: boolean }[];
   balances: Record<string, number>;
   transfers: { from: string; to: string; amount: number }[];
@@ -27,16 +28,26 @@ export function Trip({ id, onBack }: { id: string; onBack: () => void }) {
   const [invite, setInvite] = useState("");
   const expenseId = useRef(Crypto.randomUUID()); // kept until saved, so a retry cannot add the bill twice
   const paymentIds = useRef<Record<string, string>>({});
-  const { busy, message, run } = useAction();
+  const { busy, message, setMessage, run } = useAction();
+  const [offline, setOffline] = useState(false);
+  const [queued, setQueued] = useState<Queued[]>([]);
 
-  const load = useCallback(async () => setTrip(await api<View_>(`/trips/${id}`)), [id]);
-  useEffect(() => { run(load); }, [load]);
+  const load = useCallback(async () => {
+    const refused = await flush();
+    const got = await cached<View_>(`/trips/${id}`);
+    setTrip(got.data);
+    setOffline(got.offline);
+    setQueued((await waiting()).filter((q) => q.path.startsWith(`/trips/${id}/`)));
+    if (refused) setMessage(refused);
+    return got.offline;
+  }, [id, setMessage]);
+  useEffect(() => { run(async () => void (await load())); }, [load]);
 
   if (!trip) {
     return (
       <View style={s.page}>
         <Text style={s.message}>{message || "Loading…"}</Text>
-        {message ? <Button title="Try again" onPress={() => run(load)} /> : null}
+        {message ? <Button title="Try again" onPress={() => run(async () => void (await load()))} /> : null}
         <Button title="Back to trips" onPress={onBack} />
       </View>
     );
@@ -56,9 +67,9 @@ export function Trip({ id, onBack }: { id: string; onBack: () => void }) {
     if (minor <= 0) throw new Error("Enter an amount above zero, like 250 or 250.50");
     if (!sharing.length) throw new Error("Pick at least one person");
     try {
-      await api(`/trips/${id}/expenses`, "POST", {
+      await send(`/trips/${id}/expenses`, {
         id: expenseId.current, title: title.trim(), amount: minor, paidBy, split: { mode: "equal", members: sharing },
-      });
+      }, `${title.trim()} ${money(minor)}`);
     } catch (e) {
       if (!(e instanceof ApiError) || e.status !== 409) throw e;
       expenseId.current = Crypto.randomUUID();
@@ -81,8 +92,8 @@ export function Trip({ id, onBack }: { id: string; onBack: () => void }) {
     const key = `${t.from}:${t.to}:${t.amount}`;
     const paymentId = (paymentIds.current[key] ??= Crypto.randomUUID());
     await api(`/trips/${id}/settlements`, "POST", { id: paymentId, ...t });
-    await load(); // keep the id until the list is fresh, so a second tap cannot record the payment twice
-    delete paymentIds.current[key];
+    delete paymentIds.current[key]; // confirmed. A failed or unanswered request keeps its id for the retry
+    await load();
   });
 
   return (
@@ -90,6 +101,14 @@ export function Trip({ id, onBack }: { id: string; onBack: () => void }) {
       <Button title="Back to trips" onPress={onBack} />
       <Text accessibilityRole="header" style={s.heading}>{trip.trip.name}</Text>
       <Text accessibilityLiveRegion="polite" style={s.message}>{message}</Text>
+
+      {offline ? <Text style={s.message}>No connection. This is the last copy; new bills are sent when you are back online.</Text> : null}
+      {offline || queued.length ? <Button title="Try to connect" disabled={busy} onPress={() => run(async () => void (await load()))} /> : null}
+      {queued.length ? (
+        <Section title="Waiting to be sent">
+          {queued.map((q) => <Text key={JSON.stringify(q.data)} style={s.text}>{q.label}</Text>)}
+        </Section>
+      ) : null}
 
       <Section title="People">
         {trip.members.map((m) => <Text key={m.id} style={s.text}>{m.name}{m.role === "member" ? "" : ` (${m.role})`}</Text>)}
@@ -151,7 +170,7 @@ export function Trip({ id, onBack }: { id: string; onBack: () => void }) {
 
       <Section title="Plan">
         {trip.items.length === 0 ? <Text style={s.muted}>Add places from the Places tab</Text> : null}
-        {trip.items.map((i) => <Text key={i.id} style={s.text}>{i.name} ({i.category})</Text>)}
+        {trip.items.map((i) => <Text key={i.id} style={s.text}>Day {(i.day ?? 0) + 1}{i.time ? `, ${i.time}` : ""}: {i.name}</Text>)}
       </Section>
     </ScrollView>
   );

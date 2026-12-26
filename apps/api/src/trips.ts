@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { z } from "zod";
-import { simplifyDebts, splitExpense, SplitError, type SplitInput } from "@trailmate/shared";
+import { CURRENCIES, proportion, simplifyDebts, splitExpense, SplitError, toBase, type SplitInput } from "@trailmate/shared";
 import { requireUser, sha256 } from "./auth";
-import { asUser, type Db } from "./db";
+import { asUser, pool, type Db } from "./db";
 import { body, limit, notFound, Problem, type Env } from "./http";
 
 const id = z.uuid();
@@ -17,7 +17,11 @@ const Split = z.discriminatedUnion("mode", [
   z.strictObject({ mode: z.literal("percent"), basisPoints: weights }),
   z.strictObject({ mode: z.literal("exact"), amounts: z.record(id, z.number().int().min(0).max(1_000_000_000_00)).refine((r) => Object.keys(r).length <= 50) }),
 ]);
-const Expense = z.strictObject({ id, title: z.string().trim().min(1).max(120), amount, paidBy: id, split: Split });
+const Expense = z.strictObject({
+  id, title: z.string().trim().min(1).max(120), amount, paidBy: id, split: Split,
+  currency: z.enum(CURRENCIES).default("INR"),
+  rate: z.string().regex(/^\d{1,6}(\.\d{1,8})?$/).refine((r) => Number(r) > 0).optional(), // trip currency per 1 unit
+});
 const Settlement = z.strictObject({ id, from: id, to: id, amount });
 
 const param = (value: string) => {
@@ -72,11 +76,17 @@ export const trips = new Hono<Env>()
       const trip = (await db.query("SELECT id, name, base_currency AS currency FROM trips WHERE id = $1", [tripId])).rows[0];
       const members = (await db.query("SELECT id, display_name AS name, role, upi_id AS upi FROM trip_members WHERE trip_id = $1 ORDER BY joined_at, id LIMIT 100", [tripId])).rows;
       const items = (await db.query(
-        `SELECT i.id, i.day_index AS day, p.name, p.category FROM trip_items i JOIN places p ON p.id = i.place_id
+        `SELECT i.id, i.day_index AS day, to_char(i.visit_time, 'HH24:MI') AS time, i.place_id AS "placeId",
+                p.name, p.category, ST_Y(p.geom::geometry) AS lat, ST_X(p.geom::geometry) AS lng FROM trip_items i JOIN places p ON p.id = i.place_id
           WHERE i.trip_id = $1 ORDER BY i.day_index, i.position, i.created_at LIMIT 200`, [tripId])).rows;
       const expenses = (await db.query(
-        `SELECT id, title, base_amount_minor AS amount, paid_by AS "paidBy", voided_at IS NOT NULL AS voided
-           FROM expenses WHERE trip_id = $1 ORDER BY created_at DESC LIMIT 100`, [tripId])).rows;
+        `SELECT e.id, e.title, e.base_amount_minor AS amount, e.paid_by AS "paidBy", e.voided_at IS NOT NULL AS voided,
+                e.currency, e.amount_minor AS "originalAmount", trim_scale(e.fx_rate_to_base)::text AS rate,
+                (SELECT jsonb_object_agg(s.member_id, s.base_share_minor) FROM expense_splits s WHERE s.expense_id = e.id) AS shares
+           FROM expenses e WHERE e.trip_id = $1 ORDER BY e.created_at DESC LIMIT 100`, [tripId])).rows;
+      const payments = (await db.query(
+        `SELECT id, from_member AS "from", to_member AS "to", base_amount_minor AS amount, created_at AS at
+           FROM settlements WHERE trip_id = $1 ORDER BY created_at DESC LIMIT 100`, [tripId])).rows;
       const balances = (await db.query<{ member_id: string; net: string }>(
         "SELECT member_id, net_base_minor AS net FROM member_balances WHERE trip_id = $1", [tripId])).rows;
       const net: Record<string, number> = Object.fromEntries(balances.map((b) => [b.member_id, Number(b.net)]));
@@ -85,7 +95,8 @@ export const trips = new Hono<Env>()
         me: me.id,
         members,
         items,
-        expenses: expenses.map((e) => ({ ...e, amount: Number(e.amount) })),
+        expenses: expenses.map((e) => ({ ...e, amount: Number(e.amount), originalAmount: Number(e.originalAmount) })),
+        payments: payments.map((p) => ({ ...p, amount: Number(p.amount) })),
         balances: net,
         transfers: simplifyDebts(net),
       };
@@ -95,10 +106,11 @@ export const trips = new Hono<Env>()
   .post("/trips/:id/invite", async (c) => {
     const tripId = param(c.req.param("id"));
     const userId = c.get("userId");
+    const { minutes } = await body(c, z.strictObject({ minutes: z.union([z.literal(30), z.literal(2880), z.literal(10080)]).default(2880) }));
     const token = randomBytes(24).toString("base64url");
     await asUser(userId, async (db) => {
       await owner(db, tripId, userId);
-      await db.query("UPDATE trips SET invite_hash = $2, invite_expires = now() + interval '2 days' WHERE id = $1", [tripId, sha256(token)]);
+      await db.query("UPDATE trips SET invite_hash = $2, invite_expires = now() + make_interval(mins => $3) WHERE id = $1", [tripId, sha256(token), minutes]);
     });
     return c.json({ token }, 201);
   })
@@ -144,14 +156,110 @@ export const trips = new Hono<Env>()
       await lockTrip(db, tripId);
       const count = await db.query<{ n: string }>("SELECT count(*) AS n FROM trip_items WHERE trip_id = $1", [tripId]);
       if (Number(count.rows[0]!.n) >= 200) throw new Problem(409, "The itinerary is full");
-      await db.query("INSERT INTO trip_items (trip_id, place_id, day_index, added_by) VALUES ($1, $2, $3, $4)", [tripId, input.placeId, input.day, me.id]);
+      await db.query(`INSERT INTO trip_items (trip_id, place_id, day_index, added_by, position)
+         SELECT $1, $2, $3, $4, COALESCE(max(position) + 1, 0) FROM trip_items WHERE trip_id = $1 AND day_index = $3`, [tripId, input.placeId, input.day, me.id]);
     });
     return c.body(null, 201);
+  })
+  .patch("/trips/:id", async (c) => {
+    const tripId = param(c.req.param("id"));
+    const userId = c.get("userId");
+    const input = await body(c, z.strictObject({ name: z.string().trim().min(1).max(120) }));
+    await asUser(userId, async (db) => {
+      await owner(db, tripId, userId);
+      await db.query("UPDATE trips SET name = $2 WHERE id = $1", [tripId, input.name]);
+    });
+    return c.body(null, 204);
+  })
+  .delete("/trips/:id", async (c) => {
+    const tripId = param(c.req.param("id"));
+    const userId = c.get("userId");
+    await asUser(userId, async (db) => {
+      await owner(db, tripId, userId);
+      await db.query("DELETE FROM trips WHERE id = $1", [tripId]);
+    });
+    return c.body(null, 204);
+  })
+  // The owner removes someone, or a member leaves. Anyone named in a bill stays, or balances would break.
+  .delete("/trips/:id/members/:memberId", async (c) => {
+    const tripId = param(c.req.param("id"));
+    const memberId = param(c.req.param("memberId"));
+    const userId = c.get("userId");
+    const me = await asUser(userId, (db) => membership(db, tripId, userId));
+    if (me.role !== "owner" && me.id !== memberId) throw new Problem(403, "Only the trip owner can remove other people");
+    // service connection: a member may delete only their own row, which row-level security does not allow
+    const db = await pool.connect();
+    try {
+      await db.query("BEGIN");
+      await lockTrip(db, tripId);
+      const target = await db.query<{ role: string }>("SELECT role FROM trip_members WHERE id = $1 AND trip_id = $2 FOR UPDATE", [memberId, tripId]);
+      if (!target.rows[0]) throw notFound();
+      if (target.rows[0].role === "owner") throw new Problem(409, "The owner cannot leave. Delete the trip instead");
+      await db.query("UPDATE trip_items SET added_by = NULL WHERE trip_id = $1 AND added_by = $2", [tripId, memberId]);
+      await db.query("DELETE FROM trip_members WHERE id = $1 AND trip_id = $2", [memberId, tripId]);
+      await db.query("COMMIT"); // the deferred foreign keys from the ledger are checked here
+    } catch (e) {
+      await db.query("ROLLBACK").catch(() => {});
+      if ((e as { code?: string }).code === "23503") throw new Problem(409, "This person is part of a bill or payment, so they stay in the trip");
+      throw e;
+    } finally {
+      db.release();
+    }
+    return c.body(null, 204);
+  })
+  .patch("/trips/:id/items/:itemId", async (c) => {
+    const tripId = param(c.req.param("id"));
+    const itemId = param(c.req.param("itemId"));
+    const userId = c.get("userId");
+    const input = await body(c, z.strictObject({ day: z.number().int().min(0).max(365).optional(), move: z.enum(["up", "down"]).optional(),
+      time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).nullable().optional() }));
+    await asUser(userId, async (db) => {
+      await membership(db, tripId, userId);
+      await lockTrip(db, tripId);
+      const found = await db.query<{ day: number }>("SELECT day_index AS day FROM trip_items WHERE id = $1 AND trip_id = $2", [itemId, tripId]);
+      if (!found.rows[0]) throw notFound();
+      const day = input.day ?? found.rows[0].day;
+      if (day !== found.rows[0].day) {
+        await db.query(
+          `UPDATE trip_items SET day_index = $3, position = (SELECT COALESCE(max(position) + 1, 0) FROM trip_items WHERE trip_id = $2 AND day_index = $3)
+            WHERE id = $1 AND trip_id = $2`,
+          [itemId, tripId, day],
+        );
+      }
+      if (input.time !== undefined) await db.query("UPDATE trip_items SET visit_time = $3 WHERE id = $1 AND trip_id = $2", [itemId, tripId, input.time]);
+      if (input.move) {
+        const order = (await db.query<{ id: string }>(
+          "SELECT id FROM trip_items WHERE trip_id = $1 AND day_index = $2 ORDER BY position, created_at, id", [tripId, day])).rows.map((r) => r.id);
+        const from = order.indexOf(itemId), to = from + (input.move === "up" ? -1 : 1);
+        if (to >= 0 && to < order.length) [order[from], order[to]] = [order[to]!, order[from]!];
+        await db.query(
+          `UPDATE trip_items i SET position = o.position - 1 FROM unnest($2::uuid[]) WITH ORDINALITY AS o(id, position)
+            WHERE i.id = o.id AND i.trip_id = $1`,
+          [tripId, order],
+        );
+      }
+    });
+    return c.body(null, 204);
+  })
+  .delete("/trips/:id/items/:itemId", async (c) => {
+    const tripId = param(c.req.param("id"));
+    const itemId = param(c.req.param("itemId"));
+    const userId = c.get("userId");
+    await asUser(userId, async (db) => {
+      await membership(db, tripId, userId);
+      const done = await db.query("DELETE FROM trip_items WHERE id = $1 AND trip_id = $2", [itemId, tripId]);
+      if (!done.rowCount) throw notFound();
+    });
+    return c.body(null, 204);
   })
   .post("/trips/:id/expenses", async (c) => {
     const tripId = param(c.req.param("id"));
     const userId = c.get("userId");
     const input = await body(c, Expense);
+    if ((input.currency === "INR") !== (input.rate === undefined)) {
+      throw new Problem(400, input.rate ? "A rupee bill takes no exchange rate" : "Enter the exchange rate to rupees");
+    }
+    const rate = input.rate ?? "1";
     // Shares are always computed here; the client never sends them for equal, shares or percent.
     let shares: Record<string, number>;
     try {
@@ -160,28 +268,32 @@ export const trips = new Hono<Env>()
       if (e instanceof SplitError) throw new Problem(400, e.message);
       throw e;
     }
+    const base = toBase(input.amount, rate);
+    if (base <= 0 || base > 1_000_000_000_00) throw new Problem(400, "That amount is out of range in rupees");
+    const baseShares = proportion(base, shares);
     const repeated = await asUser(userId, async (db) => {
       const me = await membership(db, tripId, userId);
       const made = await db.query(
-        `INSERT INTO expenses (id, trip_id, paid_by, title, currency, amount_minor, base_amount_minor, mode, created_by)
-         SELECT $1, $2, $3, $4, base_currency, $5, $5, $6, $7 FROM trips WHERE id = $2
+        `INSERT INTO expenses (id, trip_id, paid_by, title, currency, amount_minor, base_amount_minor, mode, created_by, fx_rate_to_base)
+         SELECT $1, $2, $3, $4, $8, $5, $9, $6, $7, $10 FROM trips WHERE id = $2
          ON CONFLICT (id) DO NOTHING`,
-        [input.id, tripId, input.paidBy, input.title, input.amount, input.split.mode, me.id],
+        [input.id, tripId, input.paidBy, input.title, input.amount, input.split.mode, me.id, input.currency, base, rate],
       );
       if (!made.rowCount) {
         // a retry is a success only if it is the very same bill
         const same = await db.query(
           `SELECT 1 FROM expenses e WHERE id = $1 AND trip_id = $2 AND amount_minor = $3 AND paid_by = $4 AND title = $5 AND mode = $6
-             AND (SELECT jsonb_object_agg(member_id, share_minor) FROM expense_splits WHERE expense_id = e.id) = $7::jsonb`,
-          [input.id, tripId, input.amount, input.paidBy, input.title, input.split.mode, JSON.stringify(shares)],
+             AND (SELECT jsonb_object_agg(member_id, share_minor) FROM expense_splits WHERE expense_id = e.id) = $7::jsonb
+             AND currency = $8 AND fx_rate_to_base = $9::numeric`,
+          [input.id, tripId, input.amount, input.paidBy, input.title, input.split.mode, JSON.stringify(shares), input.currency, rate],
         );
         if (!same.rowCount) throw new Problem(409, "A different bill was already saved with this id");
         return true;
       }
       await db.query(
         `INSERT INTO expense_splits (trip_id, expense_id, member_id, share_minor, base_share_minor)
-         SELECT $1, $2, key::uuid, value::bigint, value::bigint FROM jsonb_each_text($3::jsonb)`,
-        [tripId, input.id, JSON.stringify(shares)],
+         SELECT $1, $2, s.key::uuid, s.value::bigint, b.value::bigint FROM jsonb_each_text($3::jsonb) s JOIN jsonb_each_text($4::jsonb) b USING (key)`,
+        [tripId, input.id, JSON.stringify(shares), JSON.stringify(baseShares)],
       );
       return false;
     });

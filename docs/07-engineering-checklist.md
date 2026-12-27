@@ -141,3 +141,12 @@ The project `CLAUDE.md` restates the user's global rules (endpoint order, cookie
 - Whatever deletes a notice (signing out) first says that it has not been read, with no names or sums where it shows over the app lock.
 - The last check before a replacement and the replacement run without an await between them.
 - Deleting an account locks every trip the person is in, not only the ones they own: ownership can be on its way to them.
+
+## From the deployment files
+
+- A command whose `<` reads a root-only file runs wholly as root: `sudo` in front of the program does not open the file.
+- A step that drops or overwrites comes after proof that what replaces it can be read.
+- Behind a proxy, request limits count by the address the proxy reports, and only the proxy publishes a port.
+- A script for cron sets the PATH its tools need.
+- A backup run uses its own file name, removes its partial file on failure, and prunes old copies even when the upload fails.
+- A restore guide names what the backup does not hold (keys, settings) and where the copy of it is.

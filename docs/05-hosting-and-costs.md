@@ -1,5 +1,7 @@
 # Hosting and cost model
 
+**Chosen for launch (2026-12-27): one AWS Lightsail server**, about $9 to $10 a month with the domain. Files and steps: [deploy/README.md](../deploy/README.md). The sections below are the earlier options, written when there was also a web app.
+
 All figures are **estimates in USD per month**, built on the assumptions below. Google prices come from Google's public pricing page (checked while writing; the page revises SKUs, so recheck before launch). Other vendors' prices are list prices as I know them and need a recheck on the day you sign up. Convert to INR at the current rate.
 
 ## 0. MVP on free tiers (web + Android only, iOS deferred)

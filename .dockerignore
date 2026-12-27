@@ -1,0 +1,10 @@
+# the build context is the repository root: send only what the server needs, never secrets
+*
+!package.json
+!package-lock.json
+!tsconfig.base.json
+!apps/api
+!packages/shared
+**/node_modules
+**/.env*
+**/*.local.txt

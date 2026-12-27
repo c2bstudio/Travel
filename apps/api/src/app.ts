@@ -33,16 +33,13 @@ app.use(
       defaultSrc: ["'self'"],
       scriptSrc: ["'self'"],
       styleSrc: ["'self'"],
-      imgSrc: ["'self'", "data:", "blob:", "https://tiles.openfreemap.org", "https://tile.openstreetmap.org", "https://upload.wikimedia.org", "https://thumb.wikimedia.org"],
-      connectSrc: ["'self'", "https://tiles.openfreemap.org", "https://tile.openstreetmap.org"],
-      workerSrc: ["'self'", "blob:"],
       objectSrc: ["'none'"],
       baseUri: ["'none'"],
       formAction: ["'self'"],
       frameAncestors: ["'none'"],
     },
     strictTransportSecurity: "max-age=31536000; includeSubDomains",
-    referrerPolicy: "strict-origin-when-cross-origin", // the OSM tile server requires a referer
+    referrerPolicy: "same-origin", // not "no-referrer": the reset page's POST would then carry no usable Origin
   }),
 );
 
@@ -82,11 +79,13 @@ app.route("/v1", search);
 app.route("/v1/me", me);
 app.route("/v1", trips);
 
-// Map library files served from the installed package, so no third-party scripts run on the page.
-app.get("/vendor/*", serveStatic({ root: "../../node_modules/maplibre-gl/dist", rewriteRequestPath: (p) => p.replace("/vendor", "") }));
-app.get("/icons.svg", serveStatic({ path: "../../node_modules/lucide-static/sprite.svg" }));
+// The pages a phone opens in a browser: the emailed reset link, and privacy and terms from sign-up.
 // Without a cache rule browsers guess, and keep old scripts and styles after a release.
-app.get("/*", serveStatic({ root: "./public", onFound: (_path, c) => c.header("cache-control", "no-cache") }));
+app.get("/*", serveStatic({
+  root: "./public",
+  rewriteRequestPath: (p) => (["/reset", "/privacy", "/terms"].includes(p) ? `${p}.html` : p),
+  onFound: (_path, c) => c.header("cache-control", "no-cache"),
+}));
 
 app.notFound((c) => problem(c, 404, "Not found"));
 app.onError((e, c) => {

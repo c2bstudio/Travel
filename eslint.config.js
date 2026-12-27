@@ -26,6 +26,6 @@ export default tseslint.config(
   { files: ["apps/mobile/src/**/*.tsx"], rules: { "@typescript-eslint/no-require-imports": ["error", { allow: ["\\.jpg$"] }] } },
   {
     files: ["apps/api/public/**/*.js"],
-    languageOptions: { globals: Object.fromEntries(["document", "fetch", "crypto", "confirm", "Intl", "URLSearchParams", "AbortSignal", "FormData", "location", "history", "navigator", "setTimeout", "clearTimeout", "IntersectionObserver", "addEventListener", "localStorage", "URL", "innerWidth", "window", "PublicKeyCredential"].map((n) => [n, "readonly"])) },
+    languageOptions: { globals: Object.fromEntries(["document", "fetch", "location", "history", "addEventListener", "AbortSignal"].map((n) => [n, "readonly"])) },
   },
 );

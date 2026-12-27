@@ -226,10 +226,10 @@ Base `/v1`, JSON, errors as `application/problem+json`. "User" means a session t
 | `POST /auth/verify` | none | 10/min IP | `token, password` → name, id, token | built |
 | `POST /auth/login` | none | 10/min IP, 10/5 min email | `email, password` → name, id, token | built |
 | `POST /auth/forgot` | none | 5/min IP, 3/5 min email | `email` → 202, same answer for all | built |
-| `POST /auth/reset` | none | 10/min IP | `token, password` (web page) | built |
+| `POST /auth/reset` | none | 10/min IP | `token, password` (reset page) | built |
 | `POST /auth/logout`, `GET /auth/me` | user | 120/min user | | built |
-| `POST /auth/passkey/options`, `POST /auth/passkey` | none | 20 and 10/min IP | passkey sign-in | built, needs domain for the app |
-| `/account/passkeys` (GET, POST, DELETE `:id`) | user | password again to add | | built |
+| `POST /auth/passkey/options`, `POST /auth/passkey` | none | 20 and 10/min IP | passkey sign-in | built, no client uses it; needs a domain |
+| `/account/passkeys` (GET, POST, DELETE `:id`) | user | password again to add | | built, no client uses it |
 | `POST /account/password`, `/sign-out-others`, `/sign-out-everywhere`, `/delete`; `GET /account/export` | user | 5 re-checks/5 min | | built |
 | `GET /discover` | none | 60/min IP | ranked places near a point | built |
 | `GET /suggest`, `GET /search` | none | 180 and 30/min IP | type-ahead, place names | built |
@@ -241,7 +241,7 @@ Base `/v1`, JSON, errors as `application/problem+json`. "User" means a session t
 | `GET, POST /trips`; `GET, PATCH, DELETE /trips/:id` | member (owner to change) | 10 new/min | PATCH takes a name, or both dates (60 days at most) | built |
 | `POST /trips/:id/invite`, `POST /join`, `POST /trips/:id/guests` | member | 10 joins/min | | built |
 | `GET /account/sessions`, `DELETE /account/sessions/:id` | user | 120/min | signed-in devices; only your own rows match | built |
-| `POST /account/export` | user | 5/hour | the data download, sealed (`GET` stays for the web) | built |
+| `POST /account/export` | user | 5/hour | the data download, sealed (`GET` also answers, no client uses it) | built |
 | `POST /trips/view`, `POST /trips/:id/view` | member | 120/min | the app's reads of money and UPI ids, sealed | built |
 | `DELETE /trips/:id/members/:memberId`, `PUT /trips/:id/upi` | owner, self | | | built |
 | `POST /trips/:id/items`; `PATCH, DELETE …/:itemId` | member | | day plan | built |

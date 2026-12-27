@@ -1,5 +1,7 @@
 # Phase 2, accounts and trips: scenarios and what is left
 
+The screens and the "browser" checks below belong to the web app, which has since been removed. The server rules still apply.
+
 Sign-in, sign-up and password reset are in [08-sign-in-scenarios.md](08-sign-in-scenarios.md).
 
 ## Account

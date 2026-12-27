@@ -1,5 +1,7 @@
 # Phase 3, group expenses: scenarios and what is left
 
+The screens and the "browser" checks below belong to the web app, which has since been removed. The server rules still apply.
+
 ## Scenarios
 
 | Scenario | Result | Checked by |

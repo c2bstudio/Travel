@@ -45,11 +45,10 @@ Never pipe a gate into `tail` before `&&`: the pipe hides the failure.
 
 | Save a session token only from sign-in responses, never from any response that happens to have a `token` field | review |
 
-| Static pages send `cache-control: no-cache` (or hashed file names), so a release is not mixed with old files | browser check |
+| Static pages send `cache-control: no-cache` (or hashed file names), so a release is not mixed with old files | API test |
 
 | Create a session only if the checked password is still current (lock the credential row), so a reset cannot be overtaken | API test |
 
-| A rule that overrides a map library class keeps `position: relative` on its container; check a phone-sized screen | browser check |
 | Never mark a place open or closed from text the parser does not fully understand | `hours.test.ts` |
 
 ## Design and docs
@@ -73,15 +72,12 @@ Never pipe a gate into `tail` before `&&`: the pipe hides the failure.
 
 The project `CLAUDE.md` restates the user's global rules (endpoint order, cookies and tokens, encryption, code quality, pre-push gate, CodeRabbit free-only). If a global rule changes, change it there first, then here.
 
-## Web screens
+## Data, migrations and outside services
 - What comes from a slow outside service is stored in the database and sent with the list; a memory cache is lost at every restart, and one request per card is an N+1.
-- Tailwind only generates class names it can read as separate words: in `h()` specs separate classes with spaces, never dots.
-- A library's plain CSS beats Tailwind utilities (they sit in a cascade layer). Size a map or widget container with properties the library does not set, and check its measured height in the browser.
 - Database changes go in `db/migrations` as files that are safe to run again; `schema.sql` alone never reaches an existing database.
-- A custom daisyUI theme needs `--border`, `--size-field` and `--size-selector`, or fields have no border. Look at a screenshot of a form after theme changes.
 - Windows refuses paths over 260 characters: the Android build needs the `short-native-paths` plugin. Keep it.
 - Offline paths must be tried by restarting the app with no connection straight after signing in, and after signing out and in. Both found data that was never stored or was wiped.
-- `npm run dev` does not apply migrations: after adding one, run `npm run db:up` before testing in the browser (tests build their own database, so they pass either way).
+- `npm run dev` does not apply migrations: after adding one, run `npm run db:up` before testing by hand (tests build their own database, so they pass either way).
 - A free outside service can be overloaded or move its files to a new host: keep a second source, do not cache failures, and try the real call once before trusting a mocked test.
 
 ## Phone builds
@@ -90,6 +86,9 @@ The project `CLAUDE.md` restates the user's global rules (endpoint order, cookie
 - Android reads inline (`data:`) images only as base64. Look at every new icon on a device.
 - Each phase ships its server part and its screens together, and is signed off only when both work on a device.
 - A screen that replaces another keeps every action the old one had: list them before deleting it ("Add to trip" was lost once).
+- Removing a client: find what only it completed (an emailed link that opened one of its pages, a policy page the other client links to) and give each a new home before deleting.
+- A page that sends `Referrer-Policy: no-referrer` makes its own same-origin POSTs carry `Origin: null`, which the cross-site check refuses.
+- When a flow changes, its diagrams change with its text (a sign-up flowchart kept the old path).
 - "Which of these is mine" is decided by id, never by matching the content.
 - A request that a button depends on shows its failure with a retry; a button that just stays grey tells nobody anything.
 - This computer cannot run the Gradle daemon and the emulator comfortably together: run `gradlew --stop` after building. Timeouts seen while it is loaded are checked again without the emulator before being treated as bugs.
@@ -108,7 +107,7 @@ The project `CLAUDE.md` restates the user's global rules (endpoint order, cookie
 - A new table gets `created_at`, `updated_at` and the `zz_touch` trigger (`npm run test:db` checks). Append-only triggers must run before it.
 - Soft delete (trips, stops, reviews, saved places): a restrictive row rule hides deleted rows from the signed-in role. A query on the service connection, a view or a SECURITY DEFINER function must filter `deleted_at IS NULL` itself.
 
-## From the review of the web app and early phone work
+## From the review of the first web and phone screens
 - A change that follows a password check holds the credential row and compares the checked hash again. A reset may have happened in between.
 - What recovery removes, it removes in the order that catches a sign-in under way: the things that let someone in (passkeys) first, then the sessions.
 - Every "at most N" is counted under a lock held until the insert. Look for all of them when one is found.

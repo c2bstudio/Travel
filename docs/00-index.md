@@ -13,6 +13,6 @@ The Android app is the main product.
 7. [Runbook](13-runbook.md)
 8. [Hosting and costs](05-hosting-and-costs.md)
 
-## Background and earlier work (web first)
+## Background and earlier work (written when there was also a web app, since removed)
 
-[User guide](01-user-guide.md) · [Technical design](02-technical-design.md) · [First implementation plan](04-implementation-plan.md) · [Tier 2 checklist](06-tier2-checklist.md) · [Sign-in scenarios](08-sign-in-scenarios.md) · [Discover](09-discover-scenarios.md) · [Accounts and trips](10-accounts-and-trips-scenarios.md) · [Expenses](11-expenses-scenarios.md) · [Web redesign](12-experience-scenarios.md) · [Phase status](14-phase-status.md) · [Diagrams](diagrams/)
+[User guide](01-user-guide.md) · [Technical design](02-technical-design.md) · [First implementation plan](04-implementation-plan.md) · [Tier 2 checklist](06-tier2-checklist.md) · [Sign-in scenarios](08-sign-in-scenarios.md) · [Discover](09-discover-scenarios.md) · [Accounts and trips](10-accounts-and-trips-scenarios.md) · [Expenses](11-expenses-scenarios.md) · [Phase status](14-phase-status.md) · [Diagrams](diagrams/)

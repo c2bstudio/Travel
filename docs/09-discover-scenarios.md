@@ -1,5 +1,7 @@
 # Phase 1, Discover: scenarios, measurements and what is left
 
+The screens and the "browser" checks below belong to the web app, which has since been removed. The server rules still apply.
+
 ## Scenarios
 
 | Scenario | What the person sees | Checked by |
@@ -43,4 +45,4 @@ Slowest case: restaurants within 30 km, p95 36 ms (target 300 ms cached, 1.5 s u
 | Weekly data refresh | A scheduler on the host; today `npm run import:osm` by hand |
 | Keyboard and screen-reader pass by a person | Owner or tester |
 
-Changed from the plan: the existing web app is kept instead of a Next.js rewrite; paging uses an offset over the ranked list; no Redis cache.
+Changed from the plan: paging uses an offset over the ranked list; no Redis cache.

@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { CURRENCIES, directSettlements, MoneyError, proportion, splitExpense, SplitError, toBase, type SplitInput } from "@trailmate/shared";
 import { requireUser, sha256 } from "./auth";
-import { asUser, pool, type Db } from "./db";
+import { asUser, pool, type Db, audit, audited } from "./db";
 import { body, limit, notFound, Problem, type Env } from "./http";
 
 const id = z.uuid();
@@ -221,7 +221,7 @@ export const trips = new Hono<Env>()
       await owner(db, tripId, userId);
     });
     // service connection: row-level security refuses a write that leaves the row unreadable
-    await pool.query("UPDATE trips SET deleted_at = now(), invite_hash = NULL, invite_expires = NULL WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL", [tripId, userId]);
+    await audited(userId, "trip.delete", c.get("requestId"), "UPDATE trips SET deleted_at = now(), invite_hash = NULL, invite_expires = NULL WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL", [tripId, userId], tripId);
     return c.body(null, 204);
   })
   // The owner removes someone, or a member leaves. Anyone named in a bill stays, or balances would break.
@@ -241,6 +241,7 @@ export const trips = new Hono<Env>()
       if (target.rows[0].role === "owner") throw new Problem(409, "The owner cannot leave. Delete the trip instead");
       await db.query("UPDATE trip_items SET added_by = NULL WHERE trip_id = $1 AND added_by = $2", [tripId, memberId]);
       await db.query("DELETE FROM trip_members WHERE id = $1 AND trip_id = $2", [memberId, tripId]);
+      await audit(db, userId, "trip.member.remove", c.get("requestId"), memberId);
       await db.query("COMMIT"); // the deferred foreign keys from the ledger are checked here
     } catch (e) {
       await db.query("ROLLBACK").catch(() => {});

@@ -27,6 +27,33 @@ async function stillProven(db: Db, userId: string, hash: string) {
   if (!held.rowCount) throw new Problem(403, "Your current password is incorrect");
 }
 
+/** Removes a person inside the caller's transaction. Also repeated on a restored backup (after-restore.ts). */
+export async function erase(db: Db, userId: string) {
+  // Rows first, then the trip locks: the order join_trip takes them in. The row lock keeps others from joining, and
+  // still lets a bill or guest being saved reference the trip. The trip lock keeps the chosen heir from being removed.
+  // Every trip they are in, not only their own: the owner may be handing one to them at this moment.
+  const mine = await db.query<{ id: string }>(
+    "SELECT id FROM trips WHERE owner_id = $1 OR id IN (SELECT trip_id FROM trip_members WHERE user_id = $1) ORDER BY id FOR NO KEY UPDATE",
+    [userId],
+  );
+  await db.query("SELECT pg_advisory_xact_lock(hashtext(id)) FROM unnest($1::text[]) WITH ORDINALITY AS t(id, n) ORDER BY n", [mine.rows.map((r) => r.id)]);
+  // a trip with another account holder passes to the one who joined first; otherwise it goes
+  await db.query(
+    `WITH heir AS (
+       SELECT DISTINCT ON (t.id) t.id AS trip_id, m.id AS member_id, m.user_id
+         FROM trips t JOIN trip_members m ON m.trip_id = t.id AND m.user_id IS NOT NULL AND m.user_id <> $1
+        WHERE t.owner_id = $1 AND t.deleted_at IS NULL ORDER BY t.id, m.joined_at, m.id
+     ), promoted AS (
+       UPDATE trip_members m SET role = 'owner' FROM heir WHERE m.id = heir.member_id
+     )
+     UPDATE trips t SET owner_id = heir.user_id, invite_hash = NULL, invite_expires = NULL FROM heir WHERE t.id = heir.trip_id`,
+    [userId],
+  );
+  await db.query("DELETE FROM trips WHERE owner_id = $1", [userId]);
+  await db.query("UPDATE trip_members SET display_name = 'Former member', upi_id = NULL, role = 'member' WHERE user_id = $1", [userId]);
+  await db.query("DELETE FROM users WHERE id = $1", [userId]);
+}
+
 export const account = new Hono<Env>()
   .use(requireUser)
   .post("/password", async (c) => {
@@ -105,29 +132,7 @@ export const account = new Hono<Env>()
     const me = await confirm(userId, input.password);
     await inTransaction(async (db) => {
       await stillProven(db, userId, me.password_hash);
-      // Rows first, then the trip locks: the order join_trip takes them in. The row lock keeps others from joining, and
-      // still lets a bill or guest being saved reference the trip. The trip lock keeps the chosen heir from being removed.
-      // Every trip they are in, not only their own: the owner may be handing one to them at this moment.
-      const mine = await db.query<{ id: string }>(
-        "SELECT id FROM trips WHERE owner_id = $1 OR id IN (SELECT trip_id FROM trip_members WHERE user_id = $1) ORDER BY id FOR NO KEY UPDATE",
-        [userId],
-      );
-      await db.query("SELECT pg_advisory_xact_lock(hashtext(id)) FROM unnest($1::text[]) WITH ORDINALITY AS t(id, n) ORDER BY n", [mine.rows.map((r) => r.id)]);
-      // a trip with another account holder passes to the one who joined first; otherwise it goes
-      await db.query(
-        `WITH heir AS (
-           SELECT DISTINCT ON (t.id) t.id AS trip_id, m.id AS member_id, m.user_id
-             FROM trips t JOIN trip_members m ON m.trip_id = t.id AND m.user_id IS NOT NULL AND m.user_id <> $1
-            WHERE t.owner_id = $1 AND t.deleted_at IS NULL ORDER BY t.id, m.joined_at, m.id
-         ), promoted AS (
-           UPDATE trip_members m SET role = 'owner' FROM heir WHERE m.id = heir.member_id
-         )
-         UPDATE trips t SET owner_id = heir.user_id, invite_hash = NULL, invite_expires = NULL FROM heir WHERE t.id = heir.trip_id`,
-        [userId],
-      );
-      await db.query("DELETE FROM trips WHERE owner_id = $1", [userId]);
-      await db.query("UPDATE trip_members SET display_name = 'Former member', upi_id = NULL, role = 'member' WHERE user_id = $1", [userId]);
-      await db.query("DELETE FROM users WHERE id = $1", [userId]);
+      await erase(db, userId);
       await audit(db, userId, "account.delete", c.get("requestId")); // the log outlives the account
     });
     deleteCookie(c, COOKIE, { path: "/", secure: true });

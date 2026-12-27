@@ -25,7 +25,7 @@ A rehearsal against the hosted database is still to do.
 1. Redeploy the previous release. Every migration so far only adds columns and tables, so older code runs against the newer database.
 2. Never edit ledger rows to repair a mistake. Add a correcting entry.
 3. A migration that removes or renames something is split in two releases: add and copy first, remove only after the new code has run for a week.
-4. If data is damaged, restore to a new database, check it, then point the app at it.
+4. If data is damaged, restore to a new database, check it, then point the app at it. A backup brings back sessions, passkeys, passwords and invites revoked since it was made: run `deploy/after-restore.sh` on the copy first (see `deploy/README.md`).
 5. A release older than passkeys resets passwords without removing them. Before switching passkey sign-in back on after such a rollback, delete every passkey (`DELETE FROM passkeys;`): people add them again.
 6. Server, its web pages and the phone app change together: a release can add a field the other side refuses (consent at sign-up, the currency of a bill). After rolling the server back, expect newer phone builds to have sign-up and bills refused until the server is current again.
 7. Phone app: do not put an older build over a newer one while bills are waiting to be sent. The newer build keeps them encrypted, where an older one cannot see them. Connect, open Trips until nothing is waiting, then install. Android refuses an older version unless it is forced.

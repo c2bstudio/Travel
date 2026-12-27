@@ -19,8 +19,12 @@ it("counts by the address our proxy wrote, not one the visitor added", async () 
 });
 
 // TRUST_PROXY is safe only while visitors cannot reach the API except through the proxy.
+// each entry of a two-space-indented block that publishes a port or joins another network
+const publishing = (compose: string) =>
+  compose.replace(/#.*$/gm, "").split(/^ {2}(?=[^\s#])/m).filter((s) => /\b(ports|network_mode)\s*:/.test(s)).map((s) => s.split(":")[0]);
+
 it("publishes ports for the proxy alone", () => {
-  const compose = readFileSync(new URL("../../../deploy/compose.yaml", import.meta.url), "utf8");
-  const publishing = compose.split(/^ {2}(?=\w+:\r?$)/m).filter((s) => /^\s+(ports|network_mode):/m.test(s));
-  expect(publishing.map((s) => s.split(":")[0])).toEqual(["caddy"]);
+  expect(publishing(readFileSync(new URL("../../../deploy/compose.yaml", import.meta.url), "utf8"))).toEqual(["caddy"]);
+  // a second publisher is seen, whatever its name or style
+  expect(publishing("  caddy:\n    ports: []\n  api:\n    # ports: none, ever\n  api-public:\n    ports: []\n  x.y: { network_mode: host }\n")).toEqual(["caddy", "api-public", "x.y"]);
 });

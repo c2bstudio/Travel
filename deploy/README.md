@@ -69,13 +69,21 @@ sudo sh backup.sh
 
 A copy on the same server does not survive losing it. Make a private S3 bucket, install the AWS CLI, give root (`sudo aws configure`) a key that may only upload to that bucket (`s3:PutObject`, which is all `backup.sh` uses), and add `BACKUP_S3=s3://your-bucket/db` in front of the cron command. Lightsail's automatic snapshots are a second copy.
 
+The server's key cannot read the bucket. To get a backup back, download it with your own AWS sign-in (the S3 console) and copy it to the server with `scp`. Try that once, before you need it.
+
 ## Restore
 
-This replaces the database with the backup. On a new server, do the first start above, then open a root shell in the `deploy` folder (the backups are readable by root only):
+This replaces the database with the backup. A backup also brings back what was revoked after it was made, so before the copy goes live `after-restore.sh` signs everyone out, removes passkeys, emailed links and trip invites, and keeps only the passwords the live database has now. On a new server, or if the live database is gone, that is none: everyone uses "forgot password", which needs the email service. If someone broke in, the live passwords cannot be trusted either: use `sh after-restore.sh none` below.
+
+Still undone by a restore: accounts deleted, and people removed from trips, after the backup. The script lists, from the live audit log, the accounts deleted since the backup; delete them again. With no live database (a new server) it cannot know them.
+
+On a new server, do the first start above, then open a root shell in the `deploy` folder (the backups are readable by root only):
 
 ```bash
 sudo -s
 ```
+
+If the `trailmate` database itself is missing, make an empty one first: `sql -c 'CREATE DATABASE trailmate' && docker compose up -d` (run the two `f=` and `sql()` lines below before it).
 
 Name the backup. The app is stopped first, so nothing is written that the restore would leave behind. The file is loaded into a second database, and the two are swapped only if all of it loaded. Each step runs only if the one before it worked:
 
@@ -85,25 +93,29 @@ sql() { docker compose exec -T db psql -U postgres -v ON_ERROR_STOP=1 "$@"; }
 docker compose stop api &&
 sql -c 'DROP DATABASE IF EXISTS trailmate_new' -c 'CREATE DATABASE trailmate_new' &&
 docker compose exec -T db pg_restore -U postgres -d trailmate_new --exit-on-error < "$f" &&
-sql -c 'DROP DATABASE IF EXISTS trailmate_old' &&
+sh after-restore.sh &&
 sql -c 'ALTER DATABASE trailmate RENAME TO trailmate_old; ALTER DATABASE trailmate_new RENAME TO trailmate' &&
 docker compose up -d
 ```
+
+The swap refuses while a `trailmate_old` from an earlier restore exists. Remove it (`sql -c 'DROP DATABASE trailmate_old'`) only when you no longer need it.
 
 What to do if it stops depends on where. `sql -c '\l trailmate*'` shows which databases exist.
 
 - **Before the swap** (no `trailmate_old` from this run): `trailmate` is the database you had. `docker compose up -d` brings the app back on it.
 - **After the swap** (only the last command failed): `trailmate` is now the restored copy and `trailmate_old` the one you had. Read `docker compose logs`, fix the cause and run `docker compose up -d` again.
 
-To go back after a swap, run this. Whatever was written to the restored copy since the app started on it is lost:
+To go back after a swap, restore from the old copy in the same way, so what was revoked stays revoked. Whatever else was written to the restored copy since the app started on it is lost, and an account that only the old copy has must use "forgot password". It works on a copy, so `trailmate_old` stays as it is if a step fails:
 
 ```bash
 docker compose stop api &&
-sql -c 'ALTER DATABASE trailmate RENAME TO trailmate_new; ALTER DATABASE trailmate_old RENAME TO trailmate' &&
+sql -c 'DROP DATABASE IF EXISTS trailmate_new' -c 'CREATE DATABASE trailmate_new TEMPLATE trailmate_old' &&
+sh after-restore.sh &&
+sql -c 'ALTER DATABASE trailmate RENAME TO trailmate_undone; ALTER DATABASE trailmate_new RENAME TO trailmate' &&
 docker compose up -d
 ```
 
-Once the restored app checks out, remove the old copy with `sql -c 'DROP DATABASE trailmate_old'`.
+Once the app checks out, remove what you no longer need: `sql -c 'DROP DATABASE trailmate_old'`, and after going back also `sql -c 'DROP DATABASE trailmate_undone'`.
 
 The database logins are kept outside the database, so the first start must come before the restore.
 

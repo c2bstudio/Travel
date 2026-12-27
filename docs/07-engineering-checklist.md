@@ -149,4 +149,5 @@ The project `CLAUDE.md` restates the user's global rules (endpoint order, cookie
 - Behind a proxy, request limits count by the address the proxy reports, and only the proxy publishes a port.
 - A script for cron sets the PATH its tools need.
 - A backup run uses its own file name, removes its partial file on failure, and prunes old copies even when the upload fails.
+- A restore brings back what was revoked since the backup: before the copy goes live, end sessions, links, passkeys and invites, and keep only passwords the live database still has. It never drops an earlier rollback copy by itself.
 - A restore guide names what the backup does not hold (keys, settings) and where the copy of it is.

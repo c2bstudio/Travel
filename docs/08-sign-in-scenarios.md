@@ -1,13 +1,13 @@
 # Sign-in: scenarios, security levels and environments
 
-Status words: **Done** (built and tested on the web), **Open** (needed before real users), **Later**.
+Status words: **Done** (built and tested), **Open** (needed before real users), **Later**.
 
 ## Password rules
 
 - 8 to 200 characters. No forced capitals or symbols.
 - Refused: common passwords with digits or symbols around them, one repeated character, number runs, and passwords containing the person's name or email name (4 letters or more).
 - Indicator: **Weak** (refused), **Good** (accepted), **Strong** (16 or more characters, or 12 or more with three kinds of character).
-- One rule file for server and web: `apps/api/public/password.js`.
+- One rule file for server, phone app and reset page: `apps/api/public/password.js`.
 
 ## Scenarios
 
@@ -17,8 +17,8 @@ Status words: **Done** (built and tested on the web), **Open** (needed before re
 | Sign in, wrong password, unknown email, bad format or unconfirmed account | "Email or password is incorrect" | Done |
 | Sign up, missing name, bad email or weak password | A message under each field, cursor moves to the first | Done |
 | Sign up with an email that already has an account | Same "check your email" answer as a new one | Done |
-| Sign up again before confirming | New link, new password replaces the old one | Done |
-| Confirmation link older than 1 hour or already used | "That code or password is incorrect" | Done |
+| Sign up again before confirming | New code, new password replaces the old one | Done |
+| Sign-up code older than 1 hour or already used | "That code or password is incorrect" | Done |
 | Forgot password | Same answer whether or not the account exists | Done |
 | Reset link used twice or older than 1 hour | "That reset link is used or expired. Ask for a new one" | Done |
 | Reset with a weak password | Refused, and the link still works | Done |
@@ -27,7 +27,7 @@ Status words: **Done** (built and tested on the web), **Open** (needed before re
 | Too many tries | "Too many requests, try again shortly" | Done |
 | Server unreachable | "Cannot reach the server" | Done |
 | Session idle 24 hours or older than 7 days | Asked to sign in again | Done |
-| Real email delivery | Links are only printed in the server log today | **Open** |
+| Real email delivery | Codes and links are only printed in the server log today | **Open** |
 | Lockout cannot be used against a real user (10 tries per email per 5 minutes) | Needs per-device delays | **Open** |
 | Breached-password check against a full list | Short built-in list today | **Open** |
 | Alerts on repeated failures | None yet | **Open** |

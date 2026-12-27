@@ -142,10 +142,10 @@ export const auth = new Hono<Env>()
     } finally {
       db.release();
     }
-    if (id) send(c, mail.sendVerification(input.email, `${origin()}/?verify=${token}`));
-    return c.json({ message: "Check your email for a link to finish creating the account" }, 202);
+    if (id) send(c, mail.sendVerification(input.email, token));
+    return c.json({ message: "Check your email for the code to finish creating the account" }, 202);
   })
-  // Needs the password too, so a link sent for someone else's signup cannot be used by clicking it.
+  // Needs the password too, so a code sent for someone else's signup is of no use by itself.
   .post("/verify", perIp("verify", 10), async (c) => {
     const input = await body(c, z.strictObject({ token: z.string().min(1).max(100), password: attempt }));
     const found = await pool.query<Account>(
@@ -185,7 +185,7 @@ export const auth = new Hono<Env>()
        INSERT INTO audit_log (user_id, action, request_id) SELECT user_id, 'password.reset_request', $3 FROM link`,
       [input.email, sha256(token), c.get("requestId")],
     );
-    if (made.rowCount) send(c, mail.sendReset(input.email, `${origin()}/?reset=${token}`));
+    if (made.rowCount) send(c, mail.sendReset(input.email, `${origin()}/reset#${token}`));
     return c.json({ message: "If that email has an account, we sent a link to set a new password" }, 202);
   })
   .post("/reset", perIp("reset", 10), async (c) => {

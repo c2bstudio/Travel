@@ -1,10 +1,10 @@
 # Trailmate
 
-Working name. A mobile and web app that ranks the best places on a trip (attractions, food, stays, cottages, petrol, EV charging, hospitals, pharmacies, ATMs), plans the days, works offline, and splits group expenses.
+Working name. An Android app that ranks the best places on a trip (attractions, food, stays, cottages, petrol, EV charging, hospitals, pharmacies, ATMs), plans the days, works offline, and splits group expenses.
 
-Status: local web demo and a first Android app. Nothing is hosted yet.
+Status: a first Android app and its API server, run locally. Nothing is hosted yet.
 
-MVP scope: web + Android only (iOS deferred). Free-tier MVP costs about $37 in year one; see section 0 of [docs/05-hosting-and-costs.md](docs/05-hosting-and-costs.md).
+MVP scope: Android only (iOS deferred). Free-tier MVP costs about $37 in year one; see section 0 of [docs/05-hosting-and-costs.md](docs/05-hosting-and-costs.md).
 
 ## Read in this order
 
@@ -18,7 +18,7 @@ MVP scope: web + Android only (iOS deferred). Free-tier MVP costs about $37 in y
 | [docs/06-tier2-checklist.md](docs/06-tier2-checklist.md) | Pre-build system design checklist (Tier 2) |
 | [docs/13-runbook.md](docs/13-runbook.md) | Backup, restore, rollback, alerts, breach plan |
 | [docs/14-phase-status.md](docs/14-phase-status.md) | What each phase has now and what is waiting |
-| [docs/15-test-list.md](docs/15-test-list.md) | What to test by hand on the web and an Android phone |
+| [docs/15-test-list.md](docs/15-test-list.md) | What to test by hand on an Android phone |
 
 ## Diagrams (open in a browser)
 
@@ -36,9 +36,9 @@ MVP scope: web + Android only (iOS deferred). Free-tier MVP costs about $37 in y
 1. No scraping of Google Maps. OpenStreetMap supplies the base places; Google Places is used live, one request per category and area, for ratings.
 2. Money is integer minor units, the ledger is append-only, and a database trigger rejects splits that do not add up.
 3. Offline is a first-class feature: regional PMTiles map packs plus a local SQLite POI pack, with an outbox for sync.
-4. Stack: Expo, Next.js, Hono, Postgres + PostGIS, Redis, Cloudflare R2, MapLibre, in a pnpm and Turborepo monorepo.
+4. Stack: Expo, Hono, Postgres + PostGIS and MapLibre, in an npm workspaces monorepo.
 
-## Run the local web demo
+## Run the server
 
 Needs Node 24 and Docker.
 
@@ -55,7 +55,7 @@ npm run import:osm
 npm run dev
 ```
 
-Then open http://localhost:8787. New accounts are confirmed, and passwords reset, with links that `npm run dev` prints in its console. The demo covers Discover (OpenStreetMap places for Goa), sign-in, trips with invite codes, and expense splitting. Sign-in scenarios and security levels are in [docs/08-sign-in-scenarios.md](docs/08-sign-in-scenarios.md), and Discover scenarios in [docs/09-discover-scenarios.md](docs/09-discover-scenarios.md). Account and trip scenarios are in [docs/10-accounts-and-trips-scenarios.md](docs/10-accounts-and-trips-scenarios.md). Expense scenarios are in [docs/11-expenses-scenarios.md](docs/11-expenses-scenarios.md). The current screens are described in [docs/12-experience-scenarios.md](docs/12-experience-scenarios.md). The stylesheet is built automatically by `npm run dev`; database changes in `db/migrations` are applied by `npm run db:up`.
+The server answers the app on port 8787. No email is sent yet: `npm run dev` prints the code that confirms a new account (paste it into the app) and the password reset link (open it in a browser on this computer, or on a phone connected by USB with `adb reverse`). The only web pages are that reset page, `/privacy` and `/terms`. Sign-in scenarios and security levels are in [docs/08-sign-in-scenarios.md](docs/08-sign-in-scenarios.md). Database changes in `db/migrations` are applied by `npm run db:up`.
 
 ## Run the Android app on a phone
 

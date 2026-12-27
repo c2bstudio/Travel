@@ -17,8 +17,9 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  Splash --> Welcome --> SignUp[Sign up] --> Check[Check email] --> SignIn[Sign in] --> Prefs[Preferences] --> Explore
-  Welcome --> SignIn
+  Splash --> Welcome --> SignUp[Sign up] --> Check[Check email: enter code] --> Prefs[Preferences] --> Explore
+  Welcome --> SignIn[Sign in] --> Prefs
+  SignIn --> Check
   SignIn --> Forgot
 ```
 
@@ -28,9 +29,9 @@ flowchart LR
 1. The splash shows while the app checks for a saved session.
 2. Welcome offers a new account or sign in.
 3. Sign up asks name, email, password and the age and terms tick. Strength is shown as a word: Weak (red), Good (amber), Strong (green).
-4. The email link opens the web page, where the password confirms the account. The person then signs in on the phone. A pasted code also works.
+4. The email carries a code. Pasting it with the password confirms the account and signs in. The sign-in screen has "I have a sign-up code" for someone who left this screen.
 5. Sign in. The request is encrypted before it leaves the phone.
-6. Forgot password sends a link; the new password is set on the web page.
+6. Forgot password sends a link; the new password is set on the reset page in the browser.
 7. Four short questions, each can be skipped: who with, what you like, budget, how you move.
 
 The fingerprint or passkey button on the mockup is left out until there is a domain.

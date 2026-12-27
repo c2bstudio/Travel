@@ -1,4 +1,4 @@
-// One set of password rules for the server and the web page.
+// One set of password rules for the server, the phone app and the reset page.
 // Length and a blocklist, no forced symbols or capitals (NIST SP 800-63B).
 export const MIN_LENGTH = 8;
 export const MAX_LENGTH = 200;

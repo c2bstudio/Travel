@@ -21,14 +21,13 @@ async function call(path: string, cookie = "", method = "GET", data?: unknown, o
 }
 
 const PASSWORD = "correct horse battery";
-let link = "";
-vi.spyOn(mail, "sendVerification").mockImplementation(async (_to, url) => void (link = url));
-const tokenOf = (url: string) => new URL(url).searchParams.get("verify")!;
+let code = "";
+const verification = vi.spyOn(mail, "sendVerification").mockImplementation(async (_to, sent) => void (code = sent));
 
 async function user(name: string) {
   const email = `${randomUUID()}@example.com`;
   expect((await call("/auth/signup", "", "POST", { email, password: PASSWORD, name, accept: true })).status).toBe(202);
-  const res = await call("/auth/verify", "", "POST", { token: tokenOf(link), password: PASSWORD });
+  const res = await call("/auth/verify", "", "POST", { token: code, password: PASSWORD });
   expect(res.status).toBe(200);
   return { cookie: res.cookie, email, headers: res.headers };
 }
@@ -81,6 +80,30 @@ describe("api", () => {
     outsider = (await user("C")).cookie;
   });
 
+  it("serves the pages a phone opens in a browser, and nothing of the old web app", async () => {
+    for (const [path, type] of [["/reset", "text/html"], ["/privacy", "text/html"], ["/terms", "text/html"], ["/reset.js", "javascript"], ["/password.js", "javascript"], ["/page.css", "text/css"]] as const) {
+      const res = await app.request(path);
+      expect([res.status, res.headers.get("content-type")], path).toEqual([200, expect.stringContaining(type)]);
+      expect(res.headers.get("cache-control"), path).toBe("no-cache");
+      expect(res.headers.get("content-security-policy"), path).toContain("default-src 'self'");
+    }
+    for (const path of ["/", "/index.html", "/js/main.js", "/app.css", "/icons.svg", "/vendor/maplibre-gl.css"]) expect((await app.request(path)).status, path).toBe(404);
+  });
+
+  it("prints no sign-up code or reset link for a real site", async () => {
+    verification.mockRestore();
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      vi.stubEnv("APP_ORIGIN", "https://trailmate.example");
+      await expect(mail.sendVerification("a@example.com", "secret-code")).rejects.toThrow("no mail service");
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+      log.mockRestore();
+      vi.spyOn(mail, "sendVerification").mockImplementation(async (_to, sent) => void (code = sent));
+    }
+  });
+
   it("gives the same answer for a wrong password and an unknown email", async () => {
     const one = await call("/auth/login", "", "POST", { email: "nobody@example.com", password: "wrong password" });
     expect([one.status, one.json.title]).toEqual([401, "Email or password is incorrect"]);
@@ -88,15 +111,15 @@ describe("api", () => {
 
   it("does not reveal or take over registered accounts", async () => {
     const taken = await user("D");
-    link = "";
+    code = "";
     const again = await call("/auth/signup", "", "POST", { email: taken.email, password: "another password", name: "E", accept: true });
-    expect([again.status, link]).toEqual([202, ""]);
+    expect([again.status, code]).toEqual([202, ""]);
     expect((await call("/auth/login", "", "POST", { email: taken.email, password: "another password" })).status).toBe(401);
 
     const email = `${randomUUID()}@example.com`;
     await call("/auth/signup", "", "POST", { email, password: PASSWORD, name: "F", accept: true });
     expect((await call("/auth/login", "", "POST", { email, password: PASSWORD })).status).toBe(401);
-    expect((await call("/auth/verify", "", "POST", { token: tokenOf(link), password: "not the password" })).status).toBe(401);
+    expect((await call("/auth/verify", "", "POST", { token: code, password: "not the password" })).status).toBe(401);
   });
 
   it("blocks cross-site writes and unknown fields", async () => {
@@ -174,7 +197,9 @@ describe("api", () => {
     const known = await post("/forgot", { email });
     expect([unknown.status, await unknown.json()]).toEqual([known.status, await known.json()]);
     expect(sent).toHaveBeenCalledTimes(1);
-    const token = new URL(sent.mock.calls[0]![1]).searchParams.get("reset")!;
+    const link = new URL(sent.mock.calls[0]![1]);
+    expect([link.origin, link.pathname, link.search]).toEqual([ORIGIN, "/reset", ""]); // the token stays out of server logs
+    const token = link.hash.slice(1);
     const next = "a brand new long passphrase";
 
     expect((await post("/verify", { token, password: PASSWORD })).status).toBe(401); // a reset link cannot sign in
@@ -262,12 +287,12 @@ describe("api", () => {
     expect([weak.status, ((await weak.json()) as { title: string }).title]).toEqual([400, "That password is too easy to guess"]);
     const sent = vi.spyOn(mail, "sendReset").mockResolvedValue();
     await call("/auth/forgot", "", "POST", { email: me.email });
-    const resetLink = new URL(sent.mock.calls[0]![1]).searchParams.get("reset")!;
+    const resetToken = new URL(sent.mock.calls[0]![1]).hash.slice(1);
     sent.mockRestore();
     expect((await send(me.cookie, "POST", "/account/password", { current: PASSWORD, password: next })).status).toBe(204);
     expect([(await send(me.cookie, "GET", "/trips")).status, (await send(other, "GET", "/trips")).status]).toEqual([200, 401]);
     expect((await login(PASSWORD)).status).toBe(401);
-    expect((await call("/auth/reset", "", "POST", { token: resetLink, password: "yet another long phrase" })).status).toBe(401);
+    expect((await call("/auth/reset", "", "POST", { token: resetToken, password: "yet another long phrase" })).status).toBe(401);
 
     const second = (await login(next)).cookie;
     expect((await send(me.cookie, "POST", "/account/sign-out-others", {})).status).toBe(204);

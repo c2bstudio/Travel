@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Set a new password - Trailmate</title>
+  <link rel="stylesheet" href="/page.css">
+</head>
+<body>
+  <main>
+    <p class="soft">Trailmate</p>
+    <h1>Set a new password</h1>
+    <noscript><p class="bad">Turn on JavaScript to set a new password.</p></noscript>
+    <p id="no-link" hidden>This page needs the link from the email. Open that link again, or ask for a new one in the Trailmate app.</p>
+    <form id="form" novalidate hidden>
+      <fieldset id="fields">
+        <p class="soft">This signs you out on every device.</p>
+        <label>New password
+          <input id="password" type="password" maxlength="200" autocomplete="new-password" aria-describedby="hint strength error">
+        </label>
+        <label>New password again
+          <input id="again" type="password" maxlength="200" autocomplete="new-password" aria-describedby="error">
+        </label>
+        <label class="row"><input id="show" type="checkbox"> Show password</label>
+        <p id="hint" class="soft">8 or more characters. A few unrelated words make a strong one.</p>
+        <p id="strength" aria-live="polite"></p>
+        <p id="error" class="bad" role="alert"></p>
+        <button>Change password</button>
+      </fieldset>
+    </form>
+    <p id="done" role="status"></p>
+  </main>
+  <script type="module" src="/reset.js"></script>
+</body>
+</html>

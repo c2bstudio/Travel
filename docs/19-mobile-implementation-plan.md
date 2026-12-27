@@ -115,7 +115,7 @@ Profile, saved places, app lock, devices, data download, deletion, credits; pass
 | # | Phase 5 test | Expected |
 |---|---|---|
 | 1 | Security, turn on the fingerprint lock, close the app, open it | Locked screen asks for the fingerprint; moving between screens does not ask again; a minute away asks again |
-| 2 | Sign in on the web too, then Security | Both listed; Remove signs the web out |
+| 2 | Sign in on a second phone, then Security | Both listed; Remove signs the other one out |
 | 3 | Change password with a wrong current one, then the right one | Refused, then changed; old password no longer works |
 | 4 | Download my data, pick a folder | trailmate-my-data.json is there |
 | 5 | Delete account on a test account | Back to the welcome screen; sign-in fails |

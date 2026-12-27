@@ -9,7 +9,7 @@ import { abandonSignIn, api, BASE } from "./api";
 import { Badge, Button, colors, Field, font, Icon, Rise, s, Title, useAction } from "./ui";
 
 export type AuthRoutes = {
-  Welcome: undefined; SignUp: undefined; CheckEmail: { email: string }; SignIn: { email?: string } | undefined; Forgot: undefined;
+  Welcome: undefined; SignUp: undefined; CheckEmail: { email?: string }; SignIn: { email?: string } | undefined; Forgot: undefined;
 };
 type Props<K extends keyof AuthRoutes> = NativeStackScreenProps<AuthRoutes, K>;
 export type SignedIn = (name: string, userId: string) => void;
@@ -101,7 +101,7 @@ export function SignUp({ navigation }: Props<"SignUp">) {
         <Text style={[s.text, { flex: 1 }]}>I am 13 or older and accept the terms and privacy notice.</Text>
       </Pressable>
       {([["terms", "Read the terms"], ["privacy", "Read the privacy notice"]] as const).map(([page, title]) => (
-        <Button key={page} title={title} link onPress={() => void Linking.openURL(`${BASE}/#/${page}`).catch(() => setMessage(`Could not open ${BASE}/#/${page}`))} />
+        <Button key={page} title={title} link onPress={() => void Linking.openURL(`${BASE}/${page}`).catch(() => setMessage(`Could not open ${BASE}/${page}`))} />
       ))}
       <Note text={message} />
       <Button title={busy ? "Creating…" : "Create account"} primary disabled={busy} onPress={create} />
@@ -112,7 +112,6 @@ export function SignUp({ navigation }: Props<"SignUp">) {
 export function CheckEmail({ navigation, route, onDone }: Props<"CheckEmail"> & { onDone: SignedIn }) {
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
-  const [typing, setTyping] = useState(false);
   const { busy, message, run } = useAction();
   useLeftScreen(navigation);
 
@@ -126,16 +125,14 @@ export function CheckEmail({ navigation, route, onDone }: Props<"CheckEmail"> & 
     <Page back={() => navigation.popTo("Welcome")}>
       <Badge name="mail" />
       <Title style={{ textAlign: "center" }}>Check your email</Title>
-      <Text style={[s.muted, { textAlign: "center" }]}>We sent a link to {route.params.email}. Open it, type your password on that page, then sign in here.</Text>
-      <Button title="Go to sign in" primary onPress={() => navigation.replace("SignIn", { email: route.params.email })} />
-      {typing ? (
-        <View style={{ gap: 12 }}>
-          <Field label="Code from the email" value={code} onChangeText={setCode} autoCorrect={false} maxLength={100} />
-          <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry maxLength={200} />
-          <Note text={message} />
-          <Button title="Confirm" disabled={busy} onPress={confirm} />
-        </View>
-      ) : <Button title="I have a code instead" link onPress={() => setTyping(true)} />}
+      <Text style={[s.muted, { textAlign: "center" }]}>
+        {route.params.email ? `We sent a code to ${route.params.email}.` : "Find the sign-up email."} Paste the code here with your password.
+      </Text>
+      <Field label="Code from the email" value={code} onChangeText={setCode} autoCapitalize="none" autoCorrect={false} maxLength={100} />
+      <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry maxLength={200} />
+      <Note text={message} />
+      <Button title={busy ? "Confirming…" : "Confirm"} primary disabled={busy} onPress={confirm} />
+      <Button title="Go to sign in" link onPress={() => navigation.popTo("SignIn", { email: route.params.email })} />
     </Page>
   );
 }
@@ -158,6 +155,7 @@ export function SignIn({ navigation, route, onDone }: Props<"SignIn"> & { onDone
       <Field label="Email" value={email} onChangeText={setEmail} keyboardType="email-address" autoComplete="email" maxLength={254} />
       <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry autoComplete="current-password" maxLength={200} onSubmitEditing={signIn} />
       <Button title="Forgot password?" link onPress={() => navigation.navigate("Forgot")} />
+      <Button title="I have a sign-up code" link onPress={() => navigation.navigate("CheckEmail", { email: email.trim() })} />
       <Note text={message} />
       <Button title={busy ? "Signing in…" : "Sign in"} primary disabled={busy} onPress={signIn} />
       <View style={a.lock}><Icon name="lock" size={16} color={colors.muted} /><Text style={s.muted}>Encrypted on this phone before it is sent</Text></View>

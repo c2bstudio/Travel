@@ -1,6 +1,6 @@
 # Android app: implementation plan
 
-The Android app is the main product. The web app stays for email links (confirm, reset) and gets no new features. Screens are drawn first and approved before any app code. This is the summary; detail is in [17](17-mobile-architecture.md), [18](18-user-flows.md) and [19](19-mobile-implementation-plan.md).
+The Android app is the product. There is no web app: the server has only a password reset page, `/privacy` and `/terms`. Screens are drawn first and approved before any app code. This is the summary; detail is in [17](17-mobile-architecture.md), [18](18-user-flows.md) and [19](19-mobile-implementation-plan.md).
 
 ## 1. Requirements
 

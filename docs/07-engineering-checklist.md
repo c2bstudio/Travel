@@ -51,6 +51,8 @@ Never pipe a gate into `tail` before `&&`: the pipe hides the failure.
 
 | Never mark a place open or closed from text the parser does not fully understand | `hours.test.ts` |
 
+- A shared store that is filled before anyone is signed in is charged per caller first, so one caller cannot fill it for everyone.
+
 ## Design and docs
 
 - Specs are deterministic: say what happens when an input is missing (payer not in the split), when it is large, and in what order. Test with a property test.

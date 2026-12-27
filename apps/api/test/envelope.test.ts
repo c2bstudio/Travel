@@ -50,6 +50,16 @@ afterAll(async () => {
 });
 
 describe("encrypted session", () => {
+  it("lets one address take only its share of the list of used messages", async () => {
+    const { sent, post } = wire();
+    const request = sealedChannel(primitives, post);
+    await request("POST", "/auth/login", LOGIN);
+    const message = sent.at(-1)!;
+    // the first message is replayed and refused, but each try counts
+    for (let i = 1; i < 600; i++) expect((await post(message.path, message.method, message.body)).status).toBe(400);
+    const over = await post(message.path, message.method, message.body);
+    expect(over.status).toBe(429);
+  });
   it("carries a sign-in with nothing readable on the wire", async () => {
     const { sent, post } = wire();
     const request = sealedChannel(primitives, post);

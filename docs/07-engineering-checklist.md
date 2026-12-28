@@ -51,6 +51,8 @@ Never pipe a gate into `tail` before `&&`: the pipe hides the failure.
 
 | Never mark a place open or closed from text the parser does not fully understand | `hours.test.ts` |
 
+- A role checked before taking a lock is checked again after it. A row brought over from another database carries nothing sensitive that was not shown, and its account state (confirmed or not) is brought up to date.
+
 ## Design and docs
 
 - Specs are deterministic: say what happens when an input is missing (payer not in the split), when it is large, and in what order. Test with a property test.
@@ -141,3 +143,13 @@ The project `CLAUDE.md` restates the user's global rules (endpoint order, cookie
 - Whatever deletes a notice (signing out) first says that it has not been read, with no names or sums where it shows over the app lock.
 - The last check before a replacement and the replacement run without an await between them.
 - Deleting an account locks every trip the person is in, not only the ones they own: ownership can be on its way to them.
+
+## From the deployment files
+
+- A command whose `<` reads a root-only file runs wholly as root: `sudo` in front of the program does not open the file.
+- A step that drops or overwrites comes after proof that what replaces it can be read.
+- Behind a proxy, request limits count by the address the proxy reports, and only the proxy publishes a port.
+- A script for cron sets the PATH its tools need.
+- A backup run uses its own file name, removes its partial file on failure, and prunes old copies even when the upload fails.
+- A restore brings back what was revoked since the backup: before the copy goes live, end sessions, links, passkeys and invites, and keep only passwords the live database still has, and repeat removals and deletions from its log. So every removal and deletion is written to the audit log. It never drops an earlier rollback copy by itself. Take outcomes the live database already decided (who holds a trip now) from it, never work them out again from the backup, and after a break-in apply nothing destructive from its log without a person checking the list.
+- A restore guide names what the backup does not hold (keys, settings) and where the copy of it is.

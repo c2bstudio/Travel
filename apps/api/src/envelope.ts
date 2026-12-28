@@ -4,12 +4,14 @@ import { createPrivateKey, randomBytes, type KeyObject } from "node:crypto";
 import { Hono, type MiddlewareHandler } from "hono";
 import { compactDecrypt, CompactEncrypt, decodeProtectedHeader } from "jose";
 import { z } from "zod";
-import { perIp, Problem, type Env } from "./http";
+import { clientIp, limit, perIp, Problem, type Env } from "./http";
 
 const TTL = 3600; // seconds a session key lives
 const SKEW = 300; // how far a message's time may be from ours
 const MAX_KEYS = 10_000;
-const MAX_SEEN = 50_000;
+const MAX_SEEN = 200_000; // about 30 MB when full
+// Each message id is held for twice SKEW, so one address holds at most 10 * PER_IP: filling the list takes 34 of them.
+const PER_IP = 600; // encrypted requests a minute
 const TYPE = "application/jose";
 const expired = () => new Problem(409, "Encrypted session expired", undefined, "urn:trailmate:key-expired");
 const refused = () => new Problem(400, "The encrypted request was refused");
@@ -63,14 +65,20 @@ export const sessionKey = new Hono<Env>().post("/session-key", perIp("session-ke
 
 /** A message id is accepted once. When the list is full of live ids, refuse rather than forget one. */
 function remember(jti: string, now: number) {
-  if (seen.size >= MAX_SEEN) for (const [id, until] of seen) if (until < now) seen.delete(id);
+  // every id is kept equally long, so the oldest are at the front: no walk over the whole list when it is full
+  for (const [id, until] of seen) {
+    if (until >= now) break;
+    seen.delete(id);
+  }
   if (seen.has(jti)) throw refused();
   if (seen.size >= MAX_SEEN) throw new Problem(429, "Too many requests, try again shortly", SKEW);
-  seen.set(jti, now + SKEW * 2000);
+  seen.set(jti, Date.now() + SKEW * 2000); // stamped on entry, not on arrival, so the list stays in this order
 }
 
 export const envelope: MiddlewareHandler<Env> = async (c, next) => {
   if (c.req.path === "/v1/session-key" || !c.req.header("content-type")?.startsWith(TYPE)) return next();
+  // before anything is opened or remembered: nobody is signed in yet, so the address is all there is to count by
+  limit(`sealed:${clientIp(c)}`, PER_IP);
   const text = await c.req.text();
   let kid: unknown;
   try {

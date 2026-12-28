@@ -51,6 +51,7 @@ Never pipe a gate into `tail` before `&&`: the pipe hides the failure.
 
 | Never mark a place open or closed from text the parser does not fully understand | `hours.test.ts` |
 
+- A shared store that is filled before anyone is signed in is charged per caller first, so one caller cannot fill it for everyone.
 - A role checked before taking a lock is checked again after it. A row brought over from another database carries nothing sensitive that was not shown, and its account state (confirmed or not) is brought up to date.
 
 ## Design and docs

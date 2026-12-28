@@ -73,7 +73,7 @@ The server's key cannot read the bucket. To get a backup back, download it with 
 
 ## Restore
 
-This replaces the database with the backup. A backup also brings back what was revoked after it was made, so before the copy goes live `after-restore.sh` signs everyone out, removes passkeys, emailed links and trip invites, repeats member removals and trip and account deletions from the live database's log, and keeps only the passwords the live database has now. An account without one uses "forgot password", which needs the email service. If someone broke in, the live passwords cannot be trusted either: use `sh after-restore.sh none` below. Reviews and saved places deleted after the backup do come back. Do not restore a backup older than a year: the audit log, which says what to repeat, is kept that long. A backup made by anything older than this guide is not covered: its member removals and trip deletions were never logged, so treat it as having no live database.
+This replaces the database with the backup. A backup also brings back what was revoked after it was made, so before the copy goes live `after-restore.sh` signs everyone out, removes passkeys, emailed links and trip invites, repeats member removals and trip and account deletions from the live database's log, and keeps only the passwords the live database has now. An account without one uses "forgot password", which needs the email service. If someone broke in, the live database cannot be trusted either: use `sh after-restore.sh none` in place of `sh after-restore.sh` below. It keeps no password, and it only lists what the live log would remove, because an intruder could have written to that log. The commands always stop there; see "After a break-in" below for the rest. Reviews and saved places deleted after the backup do come back. Do not restore a backup older than a year: the audit log, which says what to repeat, is kept that long. A backup made by anything older than this guide is not covered: its member removals and trip deletions were never logged, so treat it as having no live database.
 
 **With no live database** (a new server, or a lost one) there is nothing to repeat from: every password is cleared, and removed members and deleted accounts and trips return. First close the server to the public with `sudo docker compose stop caddy` (the first start opened it). End the commands below with `docker compose up -d api` instead, and run `docker compose up -d` only after you have checked trip members and deletions.
 
@@ -97,6 +97,16 @@ sh after-restore.sh &&
 sql -c 'ALTER DATABASE trailmate RENAME TO trailmate_old; ALTER DATABASE trailmate_new RENAME TO trailmate' &&
 docker compose up -d
 ```
+
+**After a break-in**, the commands above end at `sh after-restore.sh none`. Read the list it prints: what would be removed, and who would receive which trip. Leave `trailmate_new` as it is. If the list is right, apply it with the code under it and put the copy live. A wrong or outdated code stops before the swap:
+
+```bash
+sh after-restore.sh none CODE &&
+sql -c 'ALTER DATABASE trailmate RENAME TO trailmate_old; ALTER DATABASE trailmate_new RENAME TO trailmate' &&
+docker compose up -d
+```
+
+If the list is false, do not apply it. The copy then still has the members, trips and accounts that were removed after the backup, so keep the server closed (`docker compose stop caddy`), run only the last two lines above with `docker compose up -d api` in place of the last one, and open it after you have checked them. Do the same if `none` says the live database could not be read: there is then no list to apply.
 
 The swap refuses while a `trailmate_old` from an earlier restore exists. Remove it (`sql -c 'DROP DATABASE trailmate_old'`) only when you no longer need it.
 

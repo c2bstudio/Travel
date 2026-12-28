@@ -987,7 +987,7 @@ describe("two things at once, and input at its limits", () => {
     const revocation = (user_id: string, action: string, target: string | null) => ({ user_id, action, target, request_id: null, at: new Date() });
     const live = {
       owners: [],
-      passwords: [{ user_id: ownerId, password_hash: await hash(ownerId) }],
+      passwords: [{ user_id: ownerId, password_hash: await hash(ownerId), verified_at: new Date() }],
       revocations: [revocation(ownerId, "trip.member.remove", friendMember), revocation(ownerId, "trip.member.remove", goneMember), revocation(ownerId, "trip.member.remove", guest), revocation(ownerId, "trip.delete", dropped), revocation(goneId, "account.delete", null)],
     };
     await afterRestore(live);
@@ -1005,7 +1005,8 @@ describe("two things at once, and input at its limits", () => {
     expect((await pool.query("SELECT 1 FROM audit_log WHERE user_id = $1 AND action = 'account.delete'", [goneId])).rowCount).toBe(1);
   });
 
-  it("gives a restored trip to the heir the live database chose, also one the backup never had", async () => {
+  it.each(["never had them", "had them unconfirmed"])("gives a restored trip to the heir the live database chose, when the backup %s", async (backup) => {
+    const missing = backup === "never had them";
     const owner = await user("Leaver"), heir = await user("Heir");
     const [ownerId, heirId] = [await idOf(owner.email), await idOf(heir.email)];
     const tripId = (await call("/trips", owner.cookie, "POST", { name: "Passed", displayName: "O" })).json.id as string;
@@ -1018,16 +1019,21 @@ describe("two things at once, and input at its limits", () => {
     // the live database: the owner deleted their account and the heir holds the trip
     await hand(heirId);
     await pool.query("INSERT INTO audit_log (user_id, action) VALUES ($1, 'account.delete')", [ownerId]);
+    await pool.query("UPDATE trip_members SET upi_id = 'old@upi' WHERE trip_id = $1 AND user_id = $2", [tripId, heirId]);
     const live = await readLive(process.env.DATABASE_URL!, true);
-    // the backup: from before the heir signed up
+    // the backup: from before the heir signed up, or before they confirmed their address
     await hand(ownerId);
-    await pool.query("DELETE FROM trip_members WHERE trip_id = $1 AND user_id = $2", [tripId, heirId]);
-    await pool.query("DELETE FROM users WHERE id = $1", [heirId]);
     await pool.query("DELETE FROM audit_log WHERE user_id = $1", [ownerId]);
-    // and the heir's address then belonged to an account that was deleted before they signed up
-    const stale = randomUUID();
-    await pool.query("INSERT INTO users (id, email, name, verified_at) VALUES ($1, $2, 'Stale', now())", [stale, heir.email.toLowerCase()]);
-    live.revocations.push({ user_id: stale, action: "account.delete", target: null, request_id: null, at: new Date() });
+    if (missing) {
+      await pool.query("DELETE FROM trip_members WHERE trip_id = $1 AND user_id = $2", [tripId, heirId]);
+      await pool.query("DELETE FROM users WHERE id = $1", [heirId]);
+      // and the heir's address then belonged to an account that was deleted before they signed up
+      const stale = randomUUID();
+      await pool.query("INSERT INTO users (id, email, name, verified_at) VALUES ($1, $2, 'Stale', now())", [stale, heir.email.toLowerCase()]);
+      live.revocations.push({ user_id: stale, action: "account.delete", target: null, request_id: null, at: new Date() });
+    } else {
+      await pool.query("UPDATE users SET verified_at = NULL WHERE id = $1", [heirId]);
+    }
 
     // what a person is shown before agreeing to it after a break-in
     expect(await handovers(live)).toContainEqual({ trip: tripId, to: heirId, email: heir.email.toLowerCase() });
@@ -1039,6 +1045,31 @@ describe("two things at once, and input at its limits", () => {
     expect((await pool.query("SELECT user_id, role, display_name FROM trip_members WHERE trip_id = $1 ORDER BY display_name", [tripId])).rows)
       .toEqual([{ user_id: null, role: "member", display_name: "Former member" }, { user_id: heirId, role: "owner", display_name: "H" }]);
     expect((await call("/auth/login", "", "POST", { email: heir.email, password: PASSWORD })).status).toBe(200);
+    expect((await pool.query("SELECT 1 FROM trip_members WHERE trip_id = $1 AND upi_id IS NOT NULL", [tripId])).rowCount).toBe(0);
+  });
+
+  it("checks ownership again after waiting to remove someone", async () => {
+    const owner = await user("Stale"), heir = await user("Next");
+    const tripId = (await call("/trips", owner.cookie, "POST", { name: "Handed", displayName: "O" })).json.id as string;
+    const { token } = (await call(`/trips/${tripId}/invite`, owner.cookie, "POST", { minutes: 30 })).json;
+    await call("/join", heir.cookie, "POST", { token, displayName: "H" });
+    const guest = (await pool.query<{ id: string }>("INSERT INTO trip_members (trip_id, display_name, role) VALUES ($1, 'G', 'guest') RETURNING id", [tripId])).rows[0]!.id;
+    const holder = await pool.connect();
+    let removal: ReturnType<typeof call> | undefined;
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT pg_advisory_xact_lock(hashtext($1))", [tripId]);
+      removal = call(`/trips/${tripId}/members/${guest}`, owner.cookie, "DELETE");
+      // only then has it passed the first check, so what refuses it can only be the second one
+      await vi.waitFor(async () => expect((await pool.query("SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")).rowCount).toBe(1), { timeout: 5000 });
+      await holder.query("UPDATE trip_members SET role = 'member' WHERE trip_id = $1 AND user_id = $2", [tripId, await idOf(owner.email)]);
+      await holder.query("COMMIT");
+      expect((await removal).status).toBe(403);
+    } finally {
+      await holder.query("ROLLBACK"); // does nothing after the commit; frees the lock when something above failed
+      holder.release();
+      await removal;
+    }
   });
 
   it("logs a removed member and a deleted trip, which a restore relies on", async () => {

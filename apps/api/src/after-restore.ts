@@ -10,13 +10,13 @@ const NO_PASSWORD = "AAAAAAAAAAAAAAAAAAAAAA==.";
 
 type Revocation = { user_id: string; action: string; target: string | null; request_id: string | null; at: Date };
 /** Who holds each trip now, with their rows as they are: an heir may have signed up or joined after the backup. */
-type Owner = { trip_id: string; user: { id: string; email: string }; member: object; password_hash: string | null };
-export type Live = { passwords: { user_id: string; password_hash: string }[]; revocations: Revocation[]; owners: Owner[] };
+type Owner = { trip_id: string; user: { id: string; email: string; verified_at: string | null }; member: object; password_hash: string | null };
+export type Live = { passwords: { user_id: string; password_hash: string; verified_at: Date | null }[]; revocations: Revocation[]; owners: Owner[] };
 
 export async function readLive(url: string, keepPasswords: boolean): Promise<Live> {
   const live = new pg.Pool({ connectionString: url, max: 1, connectionTimeoutMillis: 8000 });
   try {
-    const passwords = keepPasswords ? (await live.query("SELECT user_id, password_hash FROM user_credentials")).rows : [];
+    const passwords = keepPasswords ? (await live.query("SELECT c.user_id, c.password_hash, u.verified_at FROM user_credentials c JOIN users u ON u.id = c.user_id")).rows : [];
     const revocations = (await live.query<Revocation>(
       "SELECT user_id, action, target, request_id, at FROM audit_log WHERE action IN ('account.delete', 'trip.delete', 'trip.member.remove') ORDER BY id",
     )).rows;
@@ -63,9 +63,12 @@ async function handOver(db: Db, leaving: string, owners: Owner[]) {
     await db.query("UPDATE users SET email = id::text || '@gone.invalid' WHERE email = $1 AND id <> $2", [heir.user.email, heir.user.id]);
     await db.query("INSERT INTO users SELECT * FROM jsonb_populate_record(NULL::users, $1) ON CONFLICT (id) DO NOTHING", [heir.user]);
     await db.query("INSERT INTO user_credentials (user_id, password_hash) VALUES ($1, $2) ON CONFLICT (user_id) DO NOTHING", [heir.user.id, heir.password_hash ?? NO_PASSWORD]);
+    // the heir may already be in the copy, from before they confirmed their address
+    await db.query("UPDATE users SET verified_at = COALESCE(verified_at, $2::timestamptz) WHERE id = $1", [heir.user.id, heir.user.verified_at]);
     await db.query("UPDATE trip_members SET role = 'member' WHERE trip_id = $1 AND user_id = $2", [id, leaving]);
     await db.query("INSERT INTO trip_members SELECT * FROM jsonb_populate_record(NULL::trip_members, $1) ON CONFLICT DO NOTHING", [heir.member]);
-    await db.query("UPDATE trip_members SET role = 'owner' WHERE trip_id = $1 AND user_id = $2", [id, heir.user.id]);
+    // no payment address comes along: it may be one they have since removed, and nobody was shown it
+    await db.query("UPDATE trip_members SET role = 'owner', upi_id = NULL WHERE trip_id = $1 AND user_id = $2", [id, heir.user.id]);
     await db.query("UPDATE trips SET owner_id = $2 WHERE id = $1", [id, heir.user.id]);
     console.log(`trip ${id} passes to user ${heir.user.id}, as in the live database`);
   }
@@ -94,6 +97,11 @@ export async function afterRestore(live: Live) {
     await db.query(
       "UPDATE user_credentials c SET password_hash = k.password_hash FROM unnest($1::uuid[], $2::text[]) AS k(user_id, password_hash) WHERE c.user_id = k.user_id",
       [live.passwords.map((p) => p.user_id), live.passwords.map((p) => p.password_hash)],
+    );
+    // confirmed since the backup: the link that would confirm it again is gone, and unconfirmed accounts are purged
+    await db.query(
+      "UPDATE users u SET verified_at = k.verified_at FROM unnest($1::uuid[], $2::timestamptz[]) AS k(user_id, verified_at) WHERE u.id = k.user_id AND u.verified_at IS NULL",
+      [live.passwords.map((p) => p.user_id), live.passwords.map((p) => p.verified_at)],
     );
     const deleted = live.revocations.filter((r) => r.action === "account.delete").map((r) => r.user_id);
     for (const r of live.revocations) {

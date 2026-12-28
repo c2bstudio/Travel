@@ -173,6 +173,7 @@ export const trips = new Hono<Env>()
     await asUser(userId, async (db) => {
       await owner(db, tripId, userId);
       await lockTrip(db, tripId);
+      await owner(db, tripId, userId); // it may have passed on while we waited for the lock
       const count = await db.query<{ n: string }>("SELECT count(*) AS n FROM trip_members WHERE trip_id = $1", [tripId]);
       if (Number(count.rows[0]!.n) >= 50) throw new Problem(409, "A trip can have at most 50 people");
       await db.query("INSERT INTO trip_members (trip_id, display_name, role) VALUES ($1, $2, 'guest')", [tripId, input.displayName]);
@@ -236,6 +237,9 @@ export const trips = new Hono<Env>()
     try {
       await db.query("BEGIN");
       await lockTrip(db, tripId);
+      // ownership may have passed on while we waited for the lock
+      const held = await membership(db, tripId, userId);
+      if (held.role !== "owner" && held.id !== memberId) throw new Problem(403, "Only the trip owner can remove other people");
       const target = await db.query<{ role: string }>("SELECT role FROM trip_members WHERE id = $1 AND trip_id = $2 FOR UPDATE", [memberId, tripId]);
       if (!target.rows[0]) throw notFound();
       if (target.rows[0].role === "owner") throw new Problem(409, "The owner cannot leave. Delete the trip instead");

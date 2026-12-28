@@ -51,6 +51,8 @@ Never pipe a gate into `tail` before `&&`: the pipe hides the failure.
 
 | Never mark a place open or closed from text the parser does not fully understand | `hours.test.ts` |
 
+- A role checked before taking a lock is checked again after it. A row brought over from another database carries nothing sensitive that was not shown, and its account state (confirmed or not) is brought up to date.
+
 ## Design and docs
 
 - Specs are deterministic: say what happens when an input is missing (payer not in the split), when it is large, and in what order. Test with a property test.

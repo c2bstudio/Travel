@@ -28,6 +28,11 @@ export async function body<S extends z.ZodType>(c: Context<Env>, schema: S): Pro
 }
 
 export function clientIp(c: Context<Env>): string {
+  // Behind our own proxy (deploy/Caddyfile) every connection comes from it, and all visitors would share one limit.
+  // The proxy writes the visitor's address last. Without a proxy this header is whatever a visitor typed: ignored.
+  // Set TRUST_PROXY only where the API has no published port of its own (client-ip.test.ts checks compose.yaml).
+  const forwarded = process.env.TRUST_PROXY === "1" && c.req.header("x-forwarded-for")?.split(",").at(-1)?.trim();
+  if (forwarded) return forwarded;
   try {
     return getConnInfo(c).remote.address ?? "unknown";
   } catch {

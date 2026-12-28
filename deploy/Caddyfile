@@ -1,0 +1,22 @@
+# HTTPS in front of the API. Caddy gets and renews the certificate itself, redirects HTTP to HTTPS, and replaces
+# any X-Forwarded-For a visitor sent with their real address.
+{
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 10s
+			write 30s
+			idle 2m
+		}
+	}
+}
+
+{$DOMAIN} {
+	tls {
+		protocols tls1.3
+	}
+	request_body {
+		max_size 200KB
+	}
+	reverse_proxy api:8787
+}

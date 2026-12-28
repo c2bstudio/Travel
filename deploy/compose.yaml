@@ -1,0 +1,71 @@
+# One server: HTTPS proxy, API and database. Settings come from deploy/.env (copy .env.example).
+name: trailmate
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "5" }
+
+services:
+  db:
+    image: postgis/postgis:17-3.5
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in deploy/.env}
+      POSTGRES_DB: trailmate
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      # over TCP: during first-time setup the database answers only on its socket
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres]
+      interval: 5s
+      retries: 30
+
+  # runs before the API on every start: creates or updates the tables, then the API's own database login
+  migrate:
+    image: postgis/postgis:17-3.5
+    logging: *logging
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGDATABASE: trailmate
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set it in deploy/.env}
+      API_DB_PASSWORD: ${API_DB_PASSWORD:?set it in deploy/.env}
+    volumes: ["../db:/db:ro", ".:/deploy:ro"]
+    entrypoint: [sh, /deploy/migrate.sh]
+
+  # No ports here, ever: the API trusts the visitor address the proxy sends, so only the proxy may reach it.
+  api:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    environment:
+      DATABASE_URL: postgres://trailmate_api@db:5432/trailmate
+      PGPASSWORD: ${API_DB_PASSWORD} # read by the database client, so it stays out of the address
+      APP_ORIGIN: https://${DOMAIN:?set it in deploy/.env}
+      TRUST_PROXY: "1"
+      SERVER_RSA_PRIVATE_KEY: ${SERVER_RSA_PRIVATE_KEY:?set it in deploy/.env}
+      SERVER_RSA_PRIVATE_KEY_PREVIOUS: ${SERVER_RSA_PRIVATE_KEY_PREVIOUS:-}
+      GOOGLE_PLACES_API_KEY: ${GOOGLE_PLACES_API_KEY:-}
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8787/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    logging: *logging
+    depends_on: [api]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN:?set it in deploy/.env}
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy_data:/data", "caddy_config:/config"]
+
+volumes:
+  db:
+  caddy_data:
+  caddy_config:

@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { CURRENCIES, directSettlements, MoneyError, proportion, splitExpense, SplitError, toBase, type SplitInput } from "@trailmate/shared";
 import { requireUser, sha256 } from "./auth";
-import { asUser, pool, type Db } from "./db";
+import { asUser, pool, type Db, audit, audited } from "./db";
 import { body, limit, notFound, Problem, type Env } from "./http";
 
 const id = z.uuid();
@@ -173,6 +173,7 @@ export const trips = new Hono<Env>()
     await asUser(userId, async (db) => {
       await owner(db, tripId, userId);
       await lockTrip(db, tripId);
+      await owner(db, tripId, userId); // it may have passed on while we waited for the lock
       const count = await db.query<{ n: string }>("SELECT count(*) AS n FROM trip_members WHERE trip_id = $1", [tripId]);
       if (Number(count.rows[0]!.n) >= 50) throw new Problem(409, "A trip can have at most 50 people");
       await db.query("INSERT INTO trip_members (trip_id, display_name, role) VALUES ($1, $2, 'guest')", [tripId, input.displayName]);
@@ -221,7 +222,7 @@ export const trips = new Hono<Env>()
       await owner(db, tripId, userId);
     });
     // service connection: row-level security refuses a write that leaves the row unreadable
-    await pool.query("UPDATE trips SET deleted_at = now(), invite_hash = NULL, invite_expires = NULL WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL", [tripId, userId]);
+    await audited(userId, "trip.delete", c.get("requestId"), "UPDATE trips SET deleted_at = now(), invite_hash = NULL, invite_expires = NULL WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL", [tripId, userId], tripId);
     return c.body(null, 204);
   })
   // The owner removes someone, or a member leaves. Anyone named in a bill stays, or balances would break.
@@ -236,11 +237,15 @@ export const trips = new Hono<Env>()
     try {
       await db.query("BEGIN");
       await lockTrip(db, tripId);
+      // ownership may have passed on while we waited for the lock
+      const held = await membership(db, tripId, userId);
+      if (held.role !== "owner" && held.id !== memberId) throw new Problem(403, "Only the trip owner can remove other people");
       const target = await db.query<{ role: string }>("SELECT role FROM trip_members WHERE id = $1 AND trip_id = $2 FOR UPDATE", [memberId, tripId]);
       if (!target.rows[0]) throw notFound();
       if (target.rows[0].role === "owner") throw new Problem(409, "The owner cannot leave. Delete the trip instead");
       await db.query("UPDATE trip_items SET added_by = NULL WHERE trip_id = $1 AND added_by = $2", [tripId, memberId]);
       await db.query("DELETE FROM trip_members WHERE id = $1 AND trip_id = $2", [memberId, tripId]);
+      await audit(db, userId, "trip.member.remove", c.get("requestId"), memberId);
       await db.query("COMMIT"); // the deferred foreign keys from the ledger are checked here
     } catch (e) {
       await db.query("ROLLBACK").catch(() => {});
